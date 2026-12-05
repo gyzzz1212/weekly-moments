@@ -12,37 +12,50 @@ import java.util.*;
 
 /** All targets, habits, actuals and reading confirmations are entered explicitly here. */
 public final class RoutineActivity extends Activity {
+    private static volatile boolean readingCards;
     private LifeStore store;private LinearLayout root;private KnowledgeDeck deck;
+    private boolean resumed, cardScreen;
     private final ZoneId zone=ZoneId.systemDefault();
     @Override public void onCreate(Bundle state){super.onCreate(state);store=LifeStore.get(this);UiMotion.prepare(this);setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);route(getIntent());}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);route(i);}
-    @Override protected void onResume(){super.onResume();LifeScheduler.refresh(this);}
+    @Override protected void onResume(){super.onResume();resumed=true;updateReading();LifeScheduler.refresh(this);}
+    @Override protected void onPause(){resumed=false;updateReading();super.onPause();}
+    static boolean isReadingCards(){return readingCards;}
+    private void updateReading(){
+        boolean reading=resumed&&cardScreen;
+        if(reading==readingCards)return;
+        readingCards=reading;
+        MomentsGuardService.readingScreenChanged();
+        LifeScheduler.refresh(this);
+    }
     private void route(Intent i){String section=i.getStringExtra("section"),key=i.getStringExtra("key");
         if("due".equals(section)){next();return;}
         if("week".equals(section)){week(key==null?RoutineEngine.week(LocalDate.now(zone)):key,false);return;}
-        if("day".equals(section)){day(key==null?LifeEngine.day(store.data(),now(),zone).toString():key);return;}
+        if("day".equals(section)){day(key==null?LocalDate.now(zone).toString():key,i.getBooleanExtra("returnToReport",false));return;}
         if("learn".equals(section)){learn(key==null?LocalDate.now(zone):LocalDate.parse(key));return;}
         if("settings".equals(section)){settings();return;}
         home();
     }
     private long now(){return System.currentTimeMillis();}
-    private void screen(String title,String subtitle){ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(LifeUi.BG);root=LifeUi.column(this,false);root.setPadding(dp(22),dp(22),dp(22),dp(32));scroll.addView(root);setContentView(scroll);button(root,"‹  自律空间",false,this::home);label(root,title,27,true,22);label(root,subtitle,14,false,8);}
+    private void screen(String title,String subtitle){cardScreen=false;updateReading();ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(LifeUi.BG);root=LifeUi.column(this,false);root.setPadding(dp(22),dp(22),dp(22),dp(32));scroll.addView(root);setContentView(scroll);button(root,"‹  自律空间",false,this::home);label(root,title,27,true,22);label(root,subtitle,14,false,8);}
     private void home(){screen("让每一小步，有方向", "周目标 → 今日重点 → 下一段行动");
         button(root,"返回自律首页",false,this::finish);
         if(!store.error().isEmpty()){label(root,store.error(),16,true,16);return;}
         LifeEngine.Due due=LifeEngine.due(store.data(),now(),zone);if(due.kind!=LifeEngine.Kind.NONE)button(root,due.title(),true,this::next);
         button(root,"本周计划与习惯记录",true,()->week(RoutineEngine.week(LocalDate.now(zone)),false));
-        button(root,"今日计划与完成清单",false,()->day(LifeEngine.day(store.data(),now(),zone).toString()));
-        button(root,"今天的 3 张 AI 知识卡",false,()->learn(LocalDate.now(zone)));
+        button(root,"今日计划与完成清单",false,()->day(LocalDate.now(zone).toString(),false));
+        button(root,"昨日复盘",false,()->startActivity(new Intent(this,LifeActivity.class)
+                .putExtra("section","report").putExtra("key",LocalDate.now(zone).minusDays(1).toString())));
         RoutineData r=store.data().routine;LocalDate debt=RoutineEngine.debt(r,LocalDate.now(zone));
         if(r.knowledgeEnabled&&debt!=null)button(root,"补读 "+debt+" 的卡片",true,()->learn(debt));
+        button(root,"今天的 3 张 AI 知识卡",false,()->learn(LocalDate.now(zone)));
         button(root,"启用功能与音效设置",false,this::settings);
-        label(root,"周日开始新一周。周六就寝时，依次复盘当天与本周。跨午夜仍按周六计算。",13,false,20);
+        label(root,"周日开始新一周。每天 00:00 可填今日计划和昨日复盘；昨日复盘从 00:35 开始提醒。",13,false,20);
         label(root,"习惯和娱乐由你手动记录，不读取或拦截相关应用。",13,false,14);
         for(int i=r.weeks.size()-1;i>=0;i--){RoutineData.Week w=r.weeks.get(i);button(root,"历史周 "+w.key+" · 待办 "+RoutineEngine.percent(w.items)+"%"+(w.reviewedAt>0?" · 已复盘":""),false,()->week(w.key,w.reviewedAt>0));}
     }
     private void settings(){screen("按自己的节奏设置", "可以随时修改；历史记录保留。");RoutineData r=store.data().routine;
-        Switch weekly=toggle("启用每周计划与周六复盘",r.weeklyEnabled),daily=toggle("启用每日计划与就寝复盘",r.dailyEnabled),knowledge=toggle("启用每天三张 AI 卡片与次日补读",r.knowledgeEnabled),sound=toggle("展开／收起卡片时播放轻音效",r.soundEnabled);
+        Switch weekly=toggle("启用每周计划与周六复盘",r.weeklyEnabled),daily=toggle("启用每日计划与次日复盘",r.dailyEnabled),knowledge=toggle("启用每天三张 AI 卡片与次日补读",r.knowledgeEnabled),sound=toggle("展开／收起卡片时播放轻音效",r.soundEnabled);
         label(root,"14 天入门，42 张离线知识卡。涵盖基础、Transformer、多模态与工具；读完顺序复习。",14,false,20);
         label(root,"启用当天开始每天三张。漏读次日先补；暂停不新增，恢复后保留欠读。打勾由你确认。",14,false,14);
         label(root,"提醒方式在作息设置中调整。音效使用媒体音量；静音、振动和通话时不播放。",13,false,14);
@@ -87,10 +100,10 @@ public final class RoutineActivity extends Activity {
         button(row.view,"移除此辅助目标",false,()->{rows.remove(row);parent.removeView(row.view);});rows.add(row);
     }
     private RoutineData.Habit readHabit(HabitRow row){RoutineData.Habit h=new RoutineData.Habit();h.name=row.name.getText().toString().trim();h.rule=row.rule.getText().toString().trim();if(h.name.isEmpty())throw new IllegalArgumentException("请填写辅助目标名称，或删除空白目标");h.type=row.type.getSelectedItemPosition();h.goal=Integer.parseInt(row.goal.getText().toString());if(h.goal<0||h.goal>10080)throw new IllegalArgumentException("目标请填0至10080之间的数值");h.allowedDays=0;for(int i=0;i<7;i++)if(row.allowed[i].isChecked())h.allowedDays|=1<<i;for(String date:row.actual.keySet()){String text=row.actual.get(date).getText().toString().trim();if(text.isEmpty())continue;int value=Integer.parseInt(text);if(value<0||value>10080)throw new IllegalArgumentException("实际值请填0至10080之间");h.actual.put(date,value);}return h;}
-    private void day(String key){LifeData draft=store.copy();RoutineData.Day existing=draft.routine.day(key);final RoutineData.Day d=existing==null?new RoutineData.Day():existing;d.key=key;
-        screen("今日重点与完成清单",key+" · 周目标在下面，随时参考");CompanionDialogue.add(this,root,"今天做到哪几件事，就会让你觉得值得？",true);reference(this,root,draft.routine,LocalDate.parse(key),false);
-        label(root,"今天的 To-do / Done list",20,true,22);List<ItemRow> rows=items(root,d.items);CheckBox rest=new CheckBox(this);rest.setText("今天不安排待办（休息／机动日）");rest.setTextColor(LifeUi.INK);rest.setChecked(existing!=null&&d.items.isEmpty());add(root,rest,12);
-        button(root,"保存今日计划与完成情况",true,()->guarded(()->{d.items.clear();d.items.addAll(readItems(rows));if(d.items.isEmpty()&&!rest.isChecked())throw new IllegalArgumentException("请至少填写一项，或确认今天休息");if(d.createdAt==0){d.createdAt=now();draft.routine.days.add(d);}store.replace(draft);LifeScheduler.refresh(this);next();}));
+    private void day(String key, boolean returnToReport){LifeData draft=store.copy();RoutineData.Day existing=draft.routine.day(key);final RoutineData.Day d=existing==null?new RoutineData.Day():existing;d.key=key;
+        screen("本日计划与完成清单",key);reference(this,root,draft.routine,LocalDate.parse(key),false);
+        label(root,"待办与完成情况",20,true,22);List<ItemRow> rows=items(root,d.items);CheckBox rest=new CheckBox(this);rest.setText("本日无待办（休息／机动日）");rest.setTextColor(LifeUi.INK);rest.setChecked(existing!=null&&d.items.isEmpty());add(root,rest,12);
+        button(root,"保存计划与完成情况",true,()->guarded(()->{d.items.clear();d.items.addAll(readItems(rows));if(d.items.isEmpty()&&!rest.isChecked())throw new IllegalArgumentException("请至少填写一项，或确认本日休息");if(d.createdAt==0){d.createdAt=now();draft.routine.days.add(d);}store.replace(draft);LifeScheduler.refresh(this);if(returnToReport)finish();else next();}));
     }
     static void reference(Activity a,LinearLayout root,RoutineData r,LocalDate day,boolean daily){LinearLayout card=LifeUi.column(a,true);LifeUi.add(root,card,18);LifeUi.add(card,LifeUi.text(a,daily?"今日计划 · 同步参考":"周计划 · 同步参考",18,true),0);StringBuilder text=new StringBuilder();
         if(daily){RoutineData.Day d=r.day(day.toString());if(d!=null)for(RoutineData.Item i:d.items)text.append(i.done?"☑ ":"□ ").append(i.name).append('\n');}
@@ -99,6 +112,9 @@ public final class RoutineActivity extends Activity {
     }
     private void learn(LocalDate date){if(deck==null)deck=new KnowledgeDeck(this);RoutineData r=store.data().routine;screen("AI 探索 · 每天三小步",date+" · 第 "+RoutineEngine.cycle(r,date,deck.cards.length())+" 轮 · 可展开阅读");
         if(!RoutineEngine.learningDay(r,date)){label(root,"这一天没有投放。先在功能设置中启用知识卡片，从启用当天开始，每天三张。",16,false,20);button(root,"前往功能设置",true,this::settings);return;}
+        cardScreen=true;updateReading();
+        LocalDate debt=RoutineEngine.debt(r,LocalDate.now(zone));
+        if(r.knowledgeEnabled&&debt!=null&&!debt.equals(date))button(root,"去补读 "+debt+" 的卡片",false,()->learn(debt));
         CompanionDialogue.add(this,root,"不用一次懂完，带着一个问题往前走。",true);
         for(int slot=0;slot<3;slot++){final int s=slot;final String readKey=date+":"+slot;JSONObject entry=deck.card(RoutineEngine.cardIndex(r,date,slot,deck.cards.length()));LinearLayout card=LifeUi.column(this,true);add(root,card,18);label(card,(r.readCards.contains(readKey)?"✓ ":"0"+(slot+1)+"  ")+entry.optString("title"),20,true,0);label(card,entry.optString("chapter"),12,false,8);
             LinearLayout article=LifeUi.column(this,false);article.setVisibility(View.GONE);button(card,"展开／收起知识卡",false,()->UiMotion.toggle(article));add(card,article,10);
@@ -106,11 +122,20 @@ public final class RoutineActivity extends Activity {
             JSONObject source=deck.source(entry);label(article,"延伸阅读："+source.optString("title")+"\n短文和示意图为原创入门解释，不是课程原文。",12,false,18);
             button(article,"在浏览器查看延伸资料",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(source.optString("url"))));}catch(Exception ex){toast("没有可打开链接的浏览器");}});
             CheckBox read=new CheckBox(this);read.setText("我已读完这张卡片");read.setTextColor(LifeUi.INK);read.setChecked(r.readCards.contains(readKey));add(article,read,18);
-            read.setOnCheckedChangeListener((v,checked)->guarded(()->{LifeData next=store.copy();if(checked)next.routine.readCards.add(readKey);else next.routine.readCards.remove(readKey);store.replace(next);LifeScheduler.refresh(this);}));
+            read.setOnClickListener(v->{
+                boolean checked = read.isChecked();
+                try {
+                    LifeData next=store.copy();
+                    if(checked)next.routine.readCards.add(readKey);else next.routine.readCards.remove(readKey);
+                    store.replace(next);LifeScheduler.refresh(this);
+                } catch(RuntimeException e) {
+                    read.setChecked(!checked);toast("已读状态保存失败，请重试");
+                }
+            });
         }
         button(root,"读完后继续",true,this::next);label(root,"读完请主动打勾。漏读从最早日期补起，42 张后顺序复习。",12,false,18);
     }
-    private void next(){LifeEngine.Due d=LifeEngine.due(store.data(),now(),zone);switch(d.kind){case WEEK_PLAN:week(d.day,false);break;case DAY_PLAN:day(d.day);break;case WEEK_REVIEW:week(d.day,true);break;case LEARN:learn(LocalDate.parse(d.day));break;case NONE:home();break;default:startActivity(new Intent(this,LifeActivity.class).putExtra("section","due").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));finish();}}
+    private void next(){LifeEngine.Due d=LifeEngine.due(store.data(),now(),zone);switch(d.kind){case WEEK_PLAN:week(d.day,false);break;case DAY_PLAN:day(d.day,false);break;case WEEK_REVIEW:week(d.day,true);break;case LEARN:learn(LocalDate.parse(d.day));break;case NONE:home();break;default:startActivity(LifeScheduler.reminderIntent(this,d).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));finish();}}
     private Spinner spinner(String[] values){Spinner s=new Spinner(this);ArrayAdapter<String>a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);return s;}
     private void add(LinearLayout p,View v,int margin){LifeUi.add(p,v,margin);}
     private void label(LinearLayout p,String text,int size,boolean bold,int margin){add(p,LifeUi.text(this,text,size,bold),margin);}

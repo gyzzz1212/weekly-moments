@@ -47,12 +47,15 @@ public final class LifeScheduler {
         }
         long now = System.currentTimeMillis();
         LifeEngine.Due due = LifeEngine.due(data, now, ZoneId.systemDefault());
-        if (due.kind == LifeEngine.Kind.NONE || data.graceUntil > now) { notifications.cancel(ID); lastNotified = ""; }
+        if (due.kind == LifeEngine.Kind.NONE || data.graceUntil > now
+                || (due.kind == LifeEngine.Kind.LEARN && RoutineActivity.isReadingCards())) {
+            notifications.cancel(ID); lastNotified = "";
+        }
         else {
             if ((Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
                     &&notifications.areNotificationsEnabled()&&!due.key.equals(lastNotified)) {
                 notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "作息与计划跟进", NotificationManager.IMPORTANCE_HIGH));
-                Intent open = new Intent(c, LifeActivity.class).putExtra("section", "due");
+                Intent open = reminderIntent(c, due);
                 PendingIntent content = PendingIntent.getActivity(c, ID, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 if (!due.key.equals(lastNotified)) notifications.cancel(ID);
                 Notification notification = new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_notification)
@@ -70,6 +73,18 @@ public final class LifeScheduler {
             else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
         } catch (SecurityException ex) { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);exact=false; }
         scheduledAt=at;scheduledExact=exact;
+    }
+    static Intent reminderIntent(Context context, LifeEngine.Due due) {
+        switch (due.kind) {
+            case LEARN:
+                return new Intent(context, RoutineActivity.class).putExtra("section", "learn").putExtra("key", due.day);
+            case WEEK_PLAN: case DAY_PLAN: case WEEK_REVIEW:
+                return new Intent(context, RoutineActivity.class).putExtra("section", "due");
+            case DAY_REVIEW:
+                return new Intent(context, LifeActivity.class).putExtra("section", "report").putExtra("key", due.day);
+            default:
+                return new Intent(context, LifeActivity.class).putExtra("section", "due");
+        }
     }
     private LifeScheduler() {}
 }

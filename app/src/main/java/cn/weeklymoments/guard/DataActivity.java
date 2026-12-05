@@ -32,7 +32,7 @@ public final class DataActivity extends Activity {
         button(backup,"备份到文件／已登录的网盘",true,this::export);
         button(backup,"从备份文件恢复",false,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
             .addCategory(Intent.CATEGORY_OPENABLE),IMPORT));
-        text(backup,"包含计划、作息、课程和阅读进度。课表原图需重新选择；权限与朋友圈额度不在备份内。",12,false);
+        text(backup,"包含计划、作息、阅读进度和旧版课程记录。权限与朋友圈额度不在备份内。",12,false);
         LinearLayout local=LifeUi.column(this,true);LifeUi.add(root,local,18);text(local,"本机历史副本",19,true);
         text(local,"保存前自动留存最近 7 份；升级前另留副本。卸载或清除数据会删除这些副本。",12,false);
         List<File> files=store.history();

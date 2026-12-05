@@ -18,11 +18,11 @@ import java.time.ZoneId;
 
 public final class MomentsGuardService extends AccessibilityService {
     public static volatile boolean connected;
+    private static MomentsGuardService running;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PolicyStore store;
-    private String page = "", foregroundPackage = "", foregroundClass = "";
-    private int pageWindow = -1;
-    private boolean personalOrigin, watching;
+    private final PageMatcher.WechatPage wechatPage = new PageMatcher.WechatPage();
+    private String foregroundPackage = "", foregroundClass = "";
     private FocusReminderView overlay;
     private LifePromptView lifeOverlay;
     private String dialer = "", clockPackage = "";
@@ -46,16 +46,16 @@ public final class MomentsGuardService extends AccessibilityService {
         @Override public void run() {
             LifeScheduler.tick(MomentsGuardService.this);
             enforce();
-            handler.postDelayed(this, watching ? 400 : 1500);
+            handler.postDelayed(this, PageMatcher.WECHAT.equals(foregroundPackage) ? 400 : 1500);
         }
     };
 
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
         store = PolicyStore.get(this);
-        connected = true;active=true;
+        connected = true;active=true;running=this;
         interaction=new OverlayInteraction(SystemClock::elapsedRealtime,task->handler.post(task),diskWorker,
-                ()->{hideOverlay();hideLifeOverlay();},message->Toast.makeText(this,message,Toast.LENGTH_LONG).show());
+                this::hideLifeOverlay,message->Toast.makeText(this,message,Toast.LENGTH_LONG).show());
         requestRules();
         TelecomManager phone = (TelecomManager)getSystemService(TELECOM_SERVICE);
         if (phone != null && phone.getDefaultDialerPackage() != null) dialer = phone.getDefaultDialerPackage();
@@ -82,18 +82,24 @@ public final class MomentsGuardService extends AccessibilityService {
         }
         if(pkg.equals(keyboardPackage))return; // Ignore keyboard metadata; never inspect its content.
         if(pkg.equals(getPackageName()) && !name.endsWith("Activity"))return; // Our overlay is not a foreground-app change.
-        foregroundPackage=pkg; foregroundClass=name;
-        if(interaction!=null&&(exempt(pkg)||!PageMatcher.WECHAT.equals(pkg)
-                ||PageMatcher.isWechatPage(name)&&!PageMatcher.isMoments(name)))interaction.confirmNavigation();
         if(PageMatcher.WECHAT.equals(pkg)) {
-            watching=true;
-            if(PageMatcher.isWechatPage(name)) {
-                store.recordPage(name); page=name; pageWindow=event.getWindowId(); fallbackAttempts=0;
-                if(PageMatcher.isPersonal(page))personalOrigin=true;
-                else if(!PageMatcher.isMoments(page))personalOrigin=false;
-            }
-        } else { watching=false; page=""; pageWindow=-1; personalOrigin=false; }
+            if (PageMatcher.isWechatPage(name)) {
+                if (wechatPage.update(name, event.getWindowId()) || !pkg.equals(foregroundPackage)) fallbackAttempts = 0;
+                store.recordPage(name);
+                foregroundClass = name;
+            } else if (!pkg.equals(foregroundPackage)) foregroundClass = "";
+        } else {
+            interaction.confirmNavigation();
+            if (!exempt(pkg)) wechatPage.clear();
+            foregroundClass = name;
+        }
+        foregroundPackage = pkg;
         enforce();
+    }
+
+    static void readingScreenChanged() {
+        MomentsGuardService service = running;
+        if (service != null) service.handler.post(service::enforce);
     }
 
     private void requestRules(){
@@ -128,36 +134,33 @@ public final class MomentsGuardService extends AccessibilityService {
     private void enforce() {
         if(!active)return;
         interaction.checkLaunchTimeout();
-        if(interaction.transitioning()){hideOverlay();hideLifeOverlay();return;}
         PowerManager power = (PowerManager)getSystemService(POWER_SERVICE);
         KeyguardManager keyguard = (KeyguardManager)getSystemService(KEYGUARD_SERVICE);
         if (power == null || keyguard == null || !power.isInteractive() || keyguard.isKeyguardLocked()) { hideOverlay(); hideLifeOverlay(); return; }
-        Foreground foreground = foreground();
-        if (foreground == null) { hideOverlay(); hideLifeOverlay(); return; }
-        if (exempt(foreground.pkg) || sensitiveOrCall()) { hideOverlay(); hideLifeOverlay(); return; }
+        if (foregroundPackage.isEmpty() || exempt(foregroundPackage) || sensitiveOrCall()
+                || RoutineActivity.isReadingCards()) { hideOverlay(); hideLifeOverlay(); return; }
+        if (blocked()) {
+            if (showOverlay()) { hideLifeOverlay(); return; }
+            fallbackFromMoments();
+        } else hideOverlay();
+
         LifeStore records=lifeStore;
-        if(records==null){requestRules();return;}
-        LifeData life=records.data();long wall=System.currentTimeMillis();
-        if(evaluatedData!=life||wall>=nextRuleCheck||!ZoneId.systemDefault().equals(evaluatedZone)
-                ||Math.abs((wall-ruleWall)-(SystemClock.elapsedRealtime()-ruleElapsed))>2000)requestRules();
-        LifeEngine.Due due=evaluatedData==life?evaluatedDue:LifeEngine.NONE;
-        boolean required=due.kind!=LifeEngine.Kind.NONE&&life.forceMode>0&&life.graceUntil<=wall&&!interaction.lifePaused();
-        if (!watching && !required) { hideOverlay();hideLifeOverlay(); return; }
-        if (required && !exempt(foreground.pkg) && (life.forceMode == 2 || PageMatcher.WECHAT.equals(foreground.pkg))) {
-            hideOverlay(); showLifeOverlay(due); return;
+        if (records == null) requestRules();
+        else {
+            LifeData life=records.data();long wall=System.currentTimeMillis();
+            if(evaluatedData!=life||wall>=nextRuleCheck||!ZoneId.systemDefault().equals(evaluatedZone)
+                    ||Math.abs((wall-ruleWall)-(SystemClock.elapsedRealtime()-ruleElapsed))>2000)requestRules();
+            LifeEngine.Due due=evaluatedData==life?evaluatedDue:LifeEngine.NONE;
+            boolean required=due.kind!=LifeEngine.Kind.NONE&&life.forceMode>0&&life.graceUntil<=wall
+                    &&!interaction.lifePaused()&&!interaction.transitioning();
+            if (required && (life.forceMode == 2 || PageMatcher.WECHAT.equals(foregroundPackage))) {
+                if (showLifeOverlay(due)) return;
+            }
         }
         hideLifeOverlay();
-        // Touching our non-focusable reminder must not cause a hide/show flicker.
-        if (!PageMatcher.WECHAT.equals(foreground.pkg)) {
-            watching = false; page = ""; pageWindow = -1; personalOrigin = false;
-            hideOverlay(); return;
-        }
-        if (pageWindow >= 0 && pageWindow != foreground.window) {
-            page = ""; personalOrigin = false; hideOverlay(); return;
-        }
-        if (!blocked(foreground)) { hideOverlay(); return; }
-        if (showOverlay()) return;
+    }
 
+    private void fallbackFromMoments() {
         // Automatic navigation is only a fallback when the OS refuses our cover.
         // A displayed reminder stays until the user chooses to leave.
         long now = SystemClock.elapsedRealtime();
@@ -184,13 +187,11 @@ public final class MomentsGuardService extends AccessibilityService {
                 || pkg.equals("com.huawei.hidisk") || pkg.equals("com.android.providers.media.module");
     }
 
-    private static boolean routineDue(LifeEngine.Kind kind){return kind==LifeEngine.Kind.WEEK_PLAN||kind==LifeEngine.Kind.DAY_PLAN
-            ||kind==LifeEngine.Kind.WEEK_REVIEW||kind==LifeEngine.Kind.LEARN;}
-    private void showLifeOverlay(LifeEngine.Due due) {
-        if (lifeOverlay != null && lifeOverlay.key.equals(due.key)) return;
+    private boolean showLifeOverlay(LifeEngine.Due due) {
+        if (lifeOverlay != null && lifeOverlay.key.equals(due.key)) return true;
         hideLifeOverlay();
         LifePromptView view = new LifePromptView(this, due,
-                () -> openFromReminder(new Intent(this, routineDue(due.kind)?RoutineActivity.class:LifeActivity.class).putExtra("section", "due")),
+                () -> openFromReminder(LifeScheduler.reminderIntent(this, due)),
                 this::pauseFromReminder,
                 () -> openFromReminder(new Intent(Intent.ACTION_DIAL)),
                 () -> interaction.open(()->{if(!SystemClockAccess.open(this))throw new IllegalStateException("Clock unavailable");}));
@@ -198,8 +199,8 @@ public final class MomentsGuardService extends AccessibilityService {
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.OPAQUE);
         params.gravity = Gravity.TOP | Gravity.START; params.setTitle("作息与计划 · 待跟进");
-        try { ((WindowManager)getSystemService(WINDOW_SERVICE)).addView(view, params); lifeOverlay = view; }
-        catch (RuntimeException ignored) { /* Existing due notification remains available. */ }
+        try { ((WindowManager)getSystemService(WINDOW_SERVICE)).addView(view, params); lifeOverlay = view; return true; }
+        catch (RuntimeException ignored) { return false; }
     }
 
     private void hideLifeOverlay() {
@@ -209,18 +210,19 @@ public final class MomentsGuardService extends AccessibilityService {
         lifeOverlay = null;
     }
 
-    private boolean blocked(Foreground foreground) {
-        return foreground != null && store.consented() && store.openRemaining() == 0
-                && PageMatcher.shouldBlock(foreground.pkg, page, store.allMoments(), personalOrigin);
+    private boolean blocked() {
+        return wechatPage.shouldBlock(foregroundPackage, store.allMoments())
+                && store.consented() && store.openRemaining() == 0;
     }
 
     private void returnToPrevious() {
-        Foreground foreground = foreground();
-        if (foreground == null || !PageMatcher.WECHAT.equals(foreground.pkg)
-                || (pageWindow >= 0 && pageWindow != foreground.window)) {
-            hideOverlay(); return;
-        }
-        interaction.open(()->{if(!performGlobalAction(GLOBAL_ACTION_BACK))throw new IllegalStateException("Back unavailable");});
+        if (!blocked()) { hideOverlay(); return; }
+        // Keep the cover in place until a real page transition confirms Back worked.
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastFallbackBack < 350) return;
+        lastFallbackBack = now;
+        if (!performGlobalAction(GLOBAL_ACTION_BACK))
+            Toast.makeText(this, "暂时无法返回，可以从系统返回或回到桌面。", Toast.LENGTH_SHORT).show();
     }
 
     private boolean showOverlay() {
@@ -228,7 +230,12 @@ public final class MomentsGuardService extends AccessibilityService {
         FocusReminderView view = new FocusReminderView(this, store, false,
                 this::returnToPrevious,
                 () -> {
-                    openFromReminder(new Intent(this, MainActivity.class).putExtra("section","moments"));
+                    try {
+                        startActivity(new Intent(this, MainActivity.class).putExtra("section","moments")
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                    } catch (RuntimeException e) {
+                        Toast.makeText(this, "请从桌面打开自律空间查看放行时间。", Toast.LENGTH_SHORT).show();
+                    }
                 });
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(-1, -1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -258,16 +265,6 @@ public final class MomentsGuardService extends AccessibilityService {
                 || name.contains("password") || name.contains("credential") || name.contains("biometric");
     }
 
-    private Foreground foreground() {
-        return foregroundPackage.isEmpty()?null:new Foreground(foregroundPackage,pageWindow);
-    }
-
-    private static final class Foreground {
-        final String pkg;
-        final int window;
-        Foreground(String pkg, int window) { this.pkg = pkg; this.window = window; }
-    }
-
     private void hideOverlay() {
         if (overlay == null) return;
         try { overlay.setVisibility(android.view.View.GONE);((WindowManager)getSystemService(WINDOW_SERVICE)).removeViewImmediate(overlay); }
@@ -277,7 +274,8 @@ public final class MomentsGuardService extends AccessibilityService {
 
     @Override public void onInterrupt() { hideOverlay(); hideLifeOverlay(); }
     @Override public void onDestroy() {
-        connected = false;active=false;if(interaction!=null)interaction.close();
+        if (running == this) { running = null; connected = false; }
+        active=false;if(interaction!=null)interaction.close();
         handler.removeCallbacksAndMessages(null);hideOverlay();hideLifeOverlay();ruleWorker.shutdown();diskWorker.shutdown();super.onDestroy();
     }
 }

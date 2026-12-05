@@ -36,9 +36,12 @@ public final class RoutineEngine {
         if(r.weeklyEnabled){
             // Saturday's bedtime can fall on Sunday. Finish that week's review before starting the new week.
             for(RoutineData.Week w:r.weeks){LocalDate start=LocalDate.parse(w.key);if(w.reviewedAt==0&&now>=LifeEngine.bedAt(d,start.plusDays(6),zone)){
-                String day=start.plusDays(6).toString();
                 if(d.planningEnabled)for(LifeData.Plan plan:d.plans)if(plan.reviewedAt==0&&plan.end<=now)return new LifeEngine.Due(LifeEngine.Kind.REVIEW,"review:"+plan.id,plan.day,plan.id);
-                if((d.planningEnabled||r.dailyEnabled)&&!d.acknowledgedDays.contains(day))return new LifeEngine.Due(LifeEngine.Kind.DAY_REVIEW,"summary:"+day,day,"");
+                LocalDate saturday = start.plusDays(6);
+                if (needsDayReview(d, saturday, zone)) {
+                    if (now < dayReviewReminderAt(saturday, zone)) return LifeEngine.NONE;
+                    return dayReview(d, saturday, now, zone);
+                }
                 return new LifeEngine.Due(LifeEngine.Kind.WEEK_REVIEW,"week-review:"+w.key,w.key,"");
             }}
             String week=week(calendar);if(r.week(week)==null)return new LifeEngine.Due(LifeEngine.Kind.WEEK_PLAN,"week:"+week,week,"");
@@ -46,11 +49,32 @@ public final class RoutineEngine {
         return LifeEngine.NONE;
     }
     public static LifeEngine.Due daily(LifeData d,long now,ZoneId zone){
-        if(!d.routine.dailyEnabled)return LifeEngine.NONE;LocalDate day=LifeEngine.day(d,now,zone);String key=day.toString();
-        if(now>=LifeEngine.bedAt(d,day,zone))return d.acknowledgedDays.contains(key)?LifeEngine.NONE:new LifeEngine.Due(LifeEngine.Kind.DAY_REVIEW,"summary:"+key,key,"");
-        String previous=day.minusDays(1).toString();
-        if(d.routine.day(previous)!=null&&!d.acknowledgedDays.contains(previous))return new LifeEngine.Due(LifeEngine.Kind.DAY_REVIEW,"summary:"+previous,previous,"");
+        if (!d.routine.dailyEnabled) return LifeEngine.NONE;
+        LocalDate day = LifeEngine.date(now, zone);
+        if (now < LifeEngine.at(day, d.wakeMinute, zone)) return LifeEngine.NONE;
+        String key = day.toString();
         return d.routine.day(key)==null?new LifeEngine.Due(LifeEngine.Kind.DAY_PLAN,"day:"+key,key,""):LifeEngine.NONE;
+    }
+    static boolean canReviewDay(LocalDate day, long now, ZoneId zone) {
+        return day.isBefore(LifeEngine.date(now, zone));
+    }
+
+    static long dayReviewReminderAt(LocalDate day, ZoneId zone) {
+        return LifeEngine.at(day.plusDays(1), 35, zone);
+    }
+
+    private static boolean needsDayReview(LifeData d, LocalDate day, ZoneId zone) {
+        String key = day.toString();
+        if (d.acknowledgedDays.contains(key)) return false;
+        if (d.routine.dailyEnabled && (d.routine.day(key) != null
+                || d.enabledAt < LifeEngine.at(day.plusDays(1), 0, zone))) return true;
+        if (d.planningEnabled) for (LifeData.Plan plan : d.plans) if (plan.day.equals(key)) return true;
+        return false;
+    }
+
+    static LifeEngine.Due dayReview(LifeData d, LocalDate day, long now, ZoneId zone) {
+        if (now < dayReviewReminderAt(day, zone) || !needsDayReview(d, day, zone)) return LifeEngine.NONE;
+        return new LifeEngine.Due(LifeEngine.Kind.DAY_REVIEW, "summary:" + day, day.toString(), "");
     }
     public static int percent(java.util.List<RoutineData.Item> items){if(items.isEmpty())return 0;int done=0;for(RoutineData.Item i:items)if(i.done)done++;return Math.round(done*100f/items.size());}
     public static String habitResult(RoutineData.Habit h,String week){

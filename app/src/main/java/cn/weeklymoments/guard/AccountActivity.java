@@ -78,9 +78,9 @@ public final class AccountActivity extends Activity {
         button(card,"备份现在的计划与作息",true,()->{
             if(!store.error().isEmpty()){status.setText("本机记录读取异常，请先从“账号与数据”导出原始文件。");return;}
             final LifeData snapshot=store.copy();snapshot.imageUri="";
-            new AlertDialog.Builder(this).setTitle("备份到当前账号？").setMessage(client.email()+"\n\n"+BackupCodec.summary(snapshot)+"\n\n将上传这份快照，保留最近 7 份。课表原图、权限与朋友圈额度不上传。")
+            new AlertDialog.Builder(this).setTitle("备份到当前账号？").setMessage(client.email()+"\n\n"+BackupCodec.summary(snapshot)+"\n\n将上传这份快照，保留最近 7 份。")
                 .setNegativeButton("取消",null).setPositiveButton("备份",(d,w)->run("正在上传备份…",()->{
-                    client.saveBackup(BackupCodec.encode(snapshot,System.currentTimeMillis()).toString(),"0.7.1");
+                    client.saveBackup(BackupCodec.encode(snapshot,System.currentTimeMillis()).toString(),"0.7.2");
                     JSONArray rows=client.backups();ui(()->{renderBackups(rows);status.setText("云端备份已保存，可以在同一账号的另一台设备恢复。");});
                 })).show();
         });
@@ -100,7 +100,7 @@ public final class AccountActivity extends Activity {
     }
     private void preview(String id){
         run("正在检查备份…",()->{JSONObject row=client.backup(id);LifeData candidate=BackupCodec.decode(row.getString("payload"));candidate.imageUri="";
-            ui(()->new AlertDialog.Builder(this).setTitle("恢复这份云端备份？").setMessage(client.email()+"\n\n"+BackupCodec.summary(candidate)+"\n\n将替换本机计划和作息。确认恢复前会保留本机历史副本；课表原图需重新选择。")
+            ui(()->new AlertDialog.Builder(this).setTitle("恢复这份云端备份？").setMessage(client.email()+"\n\n"+BackupCodec.summary(candidate)+"\n\n将替换本机计划和作息。确认恢复前会保留本机历史副本。")
                 .setNegativeButton("取消",null).setPositiveButton("确认恢复",(d,w)->run("正在恢复…",()->{store.restore(candidate);ui(()->{LifeScheduler.refresh(this);status.setText("恢复完成，原记录已保留为本机历史副本。");});})).show());
         });
     }

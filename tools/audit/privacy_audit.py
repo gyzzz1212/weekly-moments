@@ -12,6 +12,7 @@ assert manifest.find('application').get(android+'allowBackup')=='false'
 service=ET.parse(root/'app/src/main/res/xml/accessibility_service.xml').getroot()
 assert service.get(android+'canRetrieveWindowContent')=='false'
 assert service.get(android+'accessibilityEventTypes')=='typeWindowStateChanged'
+assert service.get(android+'notificationTimeout')=='0'
 assert 'flagRetrieveInteractiveWindows' not in service.get(android+'accessibilityFlags','')
 assert not service.get(android+'canTakeScreenshot') and not service.get(android+'canRequestFilterKeyEvents')
 code=(root/'app/src/main/java/cn/weeklymoments/guard/MomentsGuardService.java').read_text()
@@ -64,4 +65,5 @@ if len(sys.argv)>1:
     with zipfile.ZipFile(sys.argv[1]) as z:
         assert not any(re.search(r'(^|/)(\.signing|password|.*\.(jks|keystore)|593c205|039b7a44)',n) for n in z.namelist())
         assert not any('tests/' in n or 'json-20240303' in n for n in z.namelist())
+        assert not any(n.startswith(('assets/tessdata/', 'lib/')) for n in z.namelist())
 print('PASS: permission allowlist, content/key/screenshot capability exclusions, service metadata-only APIs, networking limited to explicit cloud transport with TLS defaults; no recording/usage-history APIs, private-path/secret asset checks, 42 ordered original cards')

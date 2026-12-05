@@ -55,6 +55,24 @@ public final class PolicyTests {
         no(PageMatcher.isWechatPage("android.app.Dialog"), "system dialog does not replace activity");
         no(PageMatcher.isWechatPage("com.tencent.mm.ui.widget.MMNeat7extView"), "widget does not replace activity");
         yes(PageMatcher.isWechatPage("com.tencent.mm.ui.LauncherUI"), "launcher state tracked");
+        PageMatcher.WechatPage visible = new PageMatcher.WechatPage();
+        String contact = "com.tencent.mm.plugin.profile.ui.ContactInfoUI";
+        for (int i = 0; i < 20; i++) {
+            visible.update(contact, i);
+            no(visible.shouldBlock(PageMatcher.WECHAT, false), "contact stays usable on return");
+            visible.update(i % 2 == 0 ? sns + "SnsUserUI" : ".plugin.sns.ui.SnsUserUIWithPost", 50+i);
+            visible.update("android.widget.FrameLayout", 100+i);
+            yes(visible.shouldBlock(PageMatcher.WECHAT, false), "personal feed remains blocked across rapid reentry and widget events");
+            no(visible.shouldBlock("com.android.systemui", false), "no cover over System UI");
+            yes(visible.shouldBlock(PageMatcher.WECHAT, false), "still blocked when a transient system window closes");
+        }
+        visible.update(sns + "SnsGalleryUI", 2);
+        yes(visible.shouldBlock(PageMatcher.WECHAT, false), "nested gallery inherits personal restriction");
+        visible.update(sns + "SnsTimeLineUI", 3);
+        no(visible.shouldBlock(PageMatcher.WECHAT, false), "known timeline clears personal origin");
+        yes(visible.shouldBlock(PageMatcher.WECHAT, true), "timeline still covered in all mode");
+        visible.clear();
+        no(visible.shouldBlock(PageMatcher.WECHAT, true), "exiting to a different app resets WeChat page");
         java.util.Random random = new java.util.Random(20261026);
         java.util.Set<Integer> seen = new java.util.HashSet<>();
         int previous = -1;

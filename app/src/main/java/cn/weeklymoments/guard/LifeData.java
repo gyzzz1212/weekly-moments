@@ -10,7 +10,9 @@ import java.util.Set;
 /** Local records. Dates use ISO local dates, instants use epoch milliseconds. */
 public final class LifeData {
     public RoutineData routine = new RoutineData();
-    public boolean sleepEnabled, planningEnabled, coursesConfirmed;
+    public boolean sleepEnabled, planningEnabled;
+    // Keep legacy timetable fields for round-tripping existing records and backups.
+    public boolean coursesConfirmed;
     public int wakeMinute = 7 * 60, bedMinute = 23 * 60, forceMode = 2, defaultMinutes = 30;
     public long enabledAt, graceUntil;
     public String termStart = "", imageUri = "", periodText = "";

@@ -27,11 +27,17 @@ public final class LifeActivity extends Activity {
     private static final int EXPORT = 811;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state); store = LifeStore.get(this); UiMotion.prepare(this); setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
-        route(getIntent().getStringExtra("section"));
+        route(getIntent());
     }
-    @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); route(intent.getStringExtra("section")); }
+    @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); route(intent); }
     @Override protected void onResume() { super.onResume(); LifeScheduler.refresh(this); if (store != null && section.equals("home")) home(); else if(store != null && section.equals("report") && reportDate!=null)report(reportDate); }
-    private void route(String target) { if ("due".equals(target)) due(); else if("settings".equals(target))settings(); else home(); }
+    private void route(Intent intent) {
+        String target = intent.getStringExtra("section");
+        if ("due".equals(target)) due();
+        else if ("settings".equals(target)) settings();
+        else if ("report".equals(target)) report(LocalDate.parse(intent.getStringExtra("key")));
+        else home();
+    }
     private LifeData data() { return store.data(); }
     private long now() { return System.currentTimeMillis(); }
     private LocalDate today() { return LifeEngine.day(data(), now(), zone); }
@@ -53,7 +59,7 @@ public final class LifeActivity extends Activity {
         if (data().graceUntil > now()) label(card, "紧急暂停至 " + LifeUi.clock(data().graceUntil), 14, false, 10);
         label(card, "目标起床 " + LifeUi.clock(data().wakeMinute) + "  ·  准备睡觉 " + LifeUi.clock(data().bedMinute), 15, false, 12);
         if (due.kind != LifeEngine.Kind.NONE) button(card, "处理当前跟进", true, this::due);
-        if (!data().sleepEnabled && !data().planningEnabled && !RoutineEngine.enabled(data().routine)) label(card, "新功能尚未启用。先设置目标、课表和循环时段，再开启。", 14, false, 10);
+        if (!data().sleepEnabled && !data().planningEnabled && !RoutineEngine.enabled(data().routine)) label(card, "可在设置中启用作息提醒和循环计划。", 14, false, 10);
         for (LifeData.Plan p : data().plans) if (p.reviewedAt == 0 && p.end > now()) {
             label(card, "进行中：" + LifeUi.clock(p.end) + " 结束", 16, true, 14);
             for (LifeData.Task t : p.tasks) label(card, "· " + t.name + "  /  " + t.minutes + " 分钟", 14, false, 6);
@@ -61,14 +67,13 @@ public final class LifeActivity extends Activity {
         }
         button(root, "周计划 · 今日计划 · AI 知识卡", false, () -> startActivity(new Intent(this,RoutineActivity.class)));
         button(root, "作息目标与循环时段", false, this::settings);
-        button(root, "课表图片识别／编辑与调课", false, () -> startActivity(new Intent(this, CourseActivity.class)));
         button(root, "记录已经起床", false, () -> sleepEditor(LocalDate.now(zone).toString(), true));
         button(root, "记录准备睡觉", false, () -> sleepEditor(today().toString(), false));
         button(root, "睡眠记录与近 7 天统计", false, this::sleepHistory);
-        button(root, "今日完成率与计划记录", false, () -> report(today()));
+        button(root, "昨日复盘", false, () -> report(LocalDate.now(zone).minusDays(1)));
+        button(root, "今日完成率与计划记录", false, () -> report(LocalDate.now(zone)));
         permissions();
         button(root, "备份、恢复与账号", false, () -> startActivity(new Intent(this,DataActivity.class)));
-        label(root, "课表在本机识别。作息和完成情况由你确认，可补记或修正。", 12, false, 20);
     }
     private void permissions() {
         LinearLayout c = card(); label(c, "提醒运行状态", 19, true, 0);
@@ -92,7 +97,7 @@ public final class LifeActivity extends Activity {
         LifeEngine.Due due = LifeEngine.due(data(), now(), zone);
         switch (due.kind) {
             case WEEK_PLAN: case DAY_PLAN: case WEEK_REVIEW: case LEARN:
-                startActivity(new Intent(this,RoutineActivity.class).putExtra("section","due")); break;
+                startActivity(LifeScheduler.reminderIntent(this, due)); break;
             case WAKE: sleepEditor(due.day, true); break;
             case BED: sleepEditor(due.day, false); break;
             case PLAN: planEditor(); break;
@@ -107,25 +112,24 @@ public final class LifeActivity extends Activity {
         Switch planning = new Switch(this); planning.setText("启用课外循环计划"); planning.setChecked(data().planningEnabled); add(root, planning, 12);
         final int[] wake = {data().wakeMinute}, bed = {data().bedMinute};
         add(root, timeButton("目标起床", wake), 14); add(root, timeButton("准备睡觉", bed), 8);
-        if(data().enabledAt==0)label(root,"首次启用前，请把示例目标改成自己的作息，并核对课表。",14,true,12);
+        if(data().enabledAt==0)label(root,"首次启用前，请把示例目标改成自己的作息。",14,true,12);
         label(root, "睡眠时段不安排计划，可设置凌晨就寝。记录由你确认，不检测睡眠。", 13, false, 10);
         Spinner mode = spinner(new String[]{"全手机提醒页（保留紧急退出）", "只在微信内强制跟进", "通知提醒"});
         mode.setSelection(Math.max(0, Math.min(2, 2 - data().forceMode))); label(root, "跟进方式", 17, true, 20); add(root, mode, 8);
         label(root, "全手机提醒会暂时遮挡普通应用，完成跟进后解除。保留电话、时钟、通话和设置，可紧急暂停 15 分钟。", 13, false, 10);
         label(root, "需要循环计划的时间段", 19, true, 24);
-        label(root, "支持多个时段，自动避开课程与睡眠。跨午夜按开始日计算。", 13, false, 8);
+        label(root, "支持多个时段，自动避开睡眠。跨午夜按开始日计算。", 13, false, 8);
         LinearLayout windows = LifeUi.column(this, false); add(root, windows, 0);
         List<WindowRow> rows = new ArrayList<>();
         for (LifeData.Window w : data().windows) addWindow(windows, rows, w);
         button(root, "添加一个循环时段", false, () -> addWindow(windows, rows, new LifeData.Window()));
-        label(root, "课表状态：" + (data().coursesConfirmed ? "已核对" : "待确认；启用循环计划前须核对课表或确认无课"), 14, true, 16);
         button(root, "保存目标与时段", true, () -> guarded(() -> {
             LifeData next = store.copy(); next.sleepEnabled = sleep.isChecked(); next.planningEnabled = planning.isChecked();
             next.wakeMinute = wake[0]; next.bedMinute = bed[0]; next.forceMode = 2 - mode.getSelectedItemPosition();
             if (wake[0] == bed[0]) throw new IllegalArgumentException("起床与睡觉目标不能是同一时间");
             next.windows.clear();
             for (WindowRow row : rows) { LifeData.Window w = row.value(); if (w.days == 0 || w.start == w.end) throw new IllegalArgumentException("请检查循环时段的星期和时间"); next.windows.add(w); }
-            if (next.planningEnabled && (!next.coursesConfirmed || next.windows.isEmpty())) throw new IllegalArgumentException("请先确认课表，并至少设置一个循环时段");
+            if (next.planningEnabled && next.windows.isEmpty()) throw new IllegalArgumentException("请至少设置一个循环时段");
             if (next.enabledAt == 0 && (next.sleepEnabled || next.planningEnabled)) next.enabledAt = now();
             apply(next, this::home);
         }));
@@ -144,7 +148,7 @@ public final class LifeActivity extends Activity {
         };
         if (affected.isEmpty()) save.run();
         else new AlertDialog.Builder(activity).setTitle("新设置影响了正在进行的计划")
-                .setMessage("为避开新的课程、睡眠或循环时段边界，当前计划将提前结束于 " + LifeUi.clock(limit) + "，任务记录会保留并等待反馈。")
+                .setMessage("按新的作息和循环时段，当前计划将提前结束于 " + LifeUi.clock(limit) + "，任务记录会保留并等待反馈。")
                 .setNegativeButton("暂不修改", null).setPositiveButton("调整并保存", (d, w) -> save.run()).show();
     }
     private void apply(LifeData next, Runnable done) { applySettings(this, store, next, done); }
@@ -177,7 +181,7 @@ public final class LifeActivity extends Activity {
             LifeScheduler.refresh(this);due();
         }));
         if(existing>0)button(root,"撤销这条"+(wake?"起床":"就寝")+"记录",false,()->
-            new AlertDialog.Builder(this).setTitle("撤销这条记录？").setMessage("该时间会恢复为未记录；就寝记录撤销后，会根据目标和课表重新计算提醒。")
+            new AlertDialog.Builder(this).setTitle("撤销这条记录？").setMessage("该时间会恢复为未记录；就寝记录撤销后，会根据作息目标重新计算提醒。")
                 .setNegativeButton("保留",null).setPositiveButton("撤销",(d,w)->guarded(()->{store.clearSleep(day,wake);LifeScheduler.refresh(this);home();})).show());
     }
     private void sleepHistory() {
@@ -209,7 +213,7 @@ public final class LifeActivity extends Activity {
         int selection=0;for(int i=0;i<4;i++)if(lengths[i]==data().defaultMinutes)selection=i;length.setSelection(selection);add(root,length,18);
         TextView capacity=LifeUi.text(this,"",14,false);add(root,capacity,12);
         LinearLayout tasks=LifeUi.column(this,false);add(root,tasks,0);List<TaskRow> rows=new ArrayList<>();
-        Runnable update=()->{long start=now();long end=Math.min(start+lengths[length.getSelectedItemPosition()]*60_000L,free.end);capacity.setText("本段最晚至 "+LifeUi.clock(end)+"；当前最多 "+Math.max(0,(end-start)/60_000)+" 分钟。课程和睡眠边界会自动截短，请据此调整任务量。");};
+        Runnable update=()->{long start=now();long end=Math.min(start+lengths[length.getSelectedItemPosition()]*60_000L,free.end);capacity.setText("本段最晚至 "+LifeUi.clock(end)+"，当前最多 "+Math.max(0,(end-start)/60_000)+" 分钟。");};
         update.run();
         int cap=(int)Math.min(lengths[selection],(free.end-now())/60_000);
         addTask(tasks,rows,Math.max(1,cap));
@@ -251,7 +255,7 @@ public final class LifeActivity extends Activity {
         button(root,"选择其他日期",false,()->pickDate(date,this::report));
         LifeStats.Day stats=LifeStats.day(data(),date,zone);
         RoutineData.Day daily=data().routine.day(date.toString());
-        if(daily!=null){LinearLayout dailyCard=card();label(dailyCard,"今日待办 "+RoutineEngine.percent(daily.items)+"%",24,true,0);for(RoutineData.Item item:daily.items)label(dailyCard,(item.done?"☑ ":"□ ")+item.name,15,false,8);button(dailyCard,"更新今天的完成清单",false,()->startActivity(new Intent(this,RoutineActivity.class).putExtra("section","day").putExtra("key",date.toString())));}
+        if(daily!=null){LinearLayout dailyCard=card();label(dailyCard,"本日待办 "+RoutineEngine.percent(daily.items)+"%",24,true,0);for(RoutineData.Item item:daily.items)label(dailyCard,(item.done?"☑ ":"□ ")+item.name,15,false,8);button(dailyCard,"更新本日完成清单",false,()->startActivity(new Intent(this,RoutineActivity.class).putExtra("section","day").putExtra("key",date.toString()).putExtra("returnToReport",true)));}
         LinearLayout c=card();
         label(c,stats.percent()<0?"暂无完成率":stats.percent()+"%",44,true,0);
         label(c,"任务完成率 · 按预计分钟数加权",15,false,8);
@@ -263,10 +267,10 @@ public final class LifeActivity extends Activity {
         long exits=data().emergencyExits.stream().filter(t->LifeEngine.day(data(),t,zone).equals(date)).count();
         label(root,"本日紧急暂停 "+exits+" 次。暂停不会停止计划计时，也不会修改你反馈的比例。",12,false,16);
         for(LifeData.Plan p:data().plans)if(p.day.equals(date.toString()))button(root,LifeUi.clock(p.start)+" · "+(p.reviewedAt>0?"查看／修改反馈":"补充反馈"),false,()->review(p.id));
-        LifeData.Sleep sleep=data().sleep(date.toString(),false);
-        if(now()>=LifeEngine.bedAt(data(),date,zone)||(sleep!=null&&sleep.bedAt>0))
-            button(root,"确认本日复盘，继续",true,()->guarded(()->{store.acknowledge(date.toString());LifeScheduler.refresh(this);due();}));
-        else label(root,"到目标就寝时间后，会提醒你确认当天复盘。",13,false,20);
+        if(data().acknowledgedDays.contains(date.toString())) label(root,"本日复盘已确认",13,true,20);
+        else if(RoutineEngine.canReviewDay(date,now(),zone))
+            button(root,"确认本日复盘",true,()->guarded(()->{store.acknowledge(date.toString());LifeScheduler.refresh(this);report(date);}));
+        else label(root,"次日 00:00 可确认复盘，00:35 开始提醒。",13,false,20);
     }
     @Override protected void onActivityResult(int request,int result,Intent intent){super.onActivityResult(request,result,intent);
         if(request==EXPORT&&result==RESULT_OK&&intent!=null)guarded(()->{try(OutputStream output=getContentResolver().openOutputStream(intent.getData())){

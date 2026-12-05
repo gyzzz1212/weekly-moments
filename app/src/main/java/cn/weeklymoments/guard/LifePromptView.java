@@ -31,12 +31,12 @@ final class LifePromptView extends FrameLayout {
             case WEEK_PLAN: message = "周计划是这一周的方向。写下待办和习惯目标，娱乐活动只记录实际完成情况。"; break;
             case DAY_PLAN: message = "把周目标放在手边，选出今天真正重要的几件事。"; break;
             case WEEK_REVIEW: message = "看看做到了什么，也看看哪些目标需要缩小。没有填写的实际情况会单独列出。"; break;
-            case LEARN: message = "之前还有未读的 AI 知识卡。先补完短文和示意图，再继续使用普通应用。电话、时钟和紧急退出始终可用。"; break;
+            case LEARN: message = due.day + " 的 AI 知识卡还有未读。读完后，请在卡片内勾选「我已读完这张卡片」。"; break;
             case PLAN: message = "当前是你设定的课外计划时段。先选 30／60／90／120 分钟，写下具体任务，再开始使用手机。"; break;
             case REVIEW: message = "不用做到完美，认真记录就好。逐项填写完成比例，看看什么帮到了你，再安排下一段。"; break;
             case WAKE: message = "先记录你确认起床的时间，再慢慢开始今天。可以补记真实时间，也可以修正。"; break;
             case BED: message = "今天先到这里。记录准备睡觉的时间，把休息也放进自己的目标里。"; break;
-            default: message = "看一看今天的计划完成率、漏填记录和本地改进建议，再为今天收个尾。";
+            default: message = "回顾 " + due.day + " 的计划、完成情况和待补记录。";
         }
         CompanionDialogue.add(context,card,message,true);
         LinearLayout controls=LifeUi.column(context,false);
@@ -46,7 +46,7 @@ final class LifePromptView extends FrameLayout {
         safety.addView(LifeUi.button(context,"电话",false,phone),new LinearLayout.LayoutParams(0,-2,1));
         safety.addView(LifeUi.button(context,"时钟",false,clock),new LinearLayout.LayoutParams(0,-2,1));
         LifeUi.add(controls,safety,0);
-        LifeUi.add(controls, LifeUi.button(context, "去记录／完成跟进", true, open), 12);
+        LifeUi.add(controls, LifeUi.button(context, due.kind == LifeEngine.Kind.LEARN ? "打开待补读卡片" : "去记录／完成跟进", true, open), 12);
         LifeUi.add(controls, LifeUi.button(context, "紧急使用 · 暂停提醒 15 分钟", false, emergency), 10);
         LifeUi.add(outer, LifeUi.text(context, "电话、时钟、通话和系统设置始终保留。暂停提醒时，已开始的计划仍继续计时。", 12, false), 18);
     }

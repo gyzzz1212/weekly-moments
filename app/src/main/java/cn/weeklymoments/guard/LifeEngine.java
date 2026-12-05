@@ -1,10 +1,8 @@
 package cn.weeklymoments.guard;
 
-import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -28,7 +26,7 @@ public final class LifeEngine {
                 case BED: return "到准备睡觉的时间了";
                 case PLAN: return "给接下来的一段时间，定个小目标";
                 case REVIEW: return "这段计划到点了，回顾一下吧";
-                case DAY_REVIEW: return "把今天的努力，认真看一看";
+                case DAY_REVIEW: return day + " 的日计划复盘";
                 default: return "当前没有待办提醒";
             }
         }
@@ -52,39 +50,6 @@ public final class LifeEngine {
         return at(data.bedMinute <= data.wakeMinute ? day.plusDays(1) : day, data.bedMinute, zone);
     }
 
-    public static boolean courseOn(LifeData data, LifeData.Course course, LocalDate date) {
-        if (course.skipDates.contains(date.toString())) return false;
-        if (!course.date.isEmpty()) return course.date.equals(date.toString());
-        if (course.day != date.getDayOfWeek().getValue()) return false;
-        long week = 1;
-        if (!data.termStart.isEmpty()) {
-            LocalDate start = LocalDate.parse(data.termStart).with(DayOfWeek.MONDAY);
-            long days = ChronoUnit.DAYS.between(start, date);
-            if (days < 0) return false;
-            week = days / 7 + 1;
-        }
-        return week >= course.firstWeek && week <= course.lastWeek
-                && (course.parity == 0 || (week % 2 == (course.parity == 1 ? 1 : 0)));
-    }
-
-    public static List<Span> classes(LifeData data, LocalDate date, ZoneId zone) {
-        List<Span> result = new ArrayList<>();
-        for (LifeData.Course course : data.courses) {
-            if (!courseOn(data, course, date)) continue;
-            if (course.start < 0 || course.start >= 1440 || course.end < 0 || course.end >= 1440 || course.start == course.end) continue;
-            result.add(new Span(at(date, course.start, zone),
-                    at(course.end <= course.start ? date.plusDays(1) : date, course.end, zone)));
-        }
-        return merge(result);
-    }
-
-    public static boolean inClass(LifeData data, long now, ZoneId zone) {
-        if (!data.coursesConfirmed) return false;
-        LocalDate date = date(now, zone);
-        for (int d = -1; d <= 0; d++) for (Span span : classes(data, date.plusDays(d), zone)) if (span.contains(now)) return true;
-        return false;
-    }
-
     public static List<Span> free(LifeData data, LocalDate day, ZoneId zone) {
         List<Span> windows = new ArrayList<>();
         long awake = at(day, data.wakeMinute, zone), bed = bedAt(data, day, zone);
@@ -97,13 +62,10 @@ public final class LifeEngine {
                 if (start < end) windows.add(new Span(start, end));
             }
         }
-        List<Span> free = merge(windows);
-        for (int offset = -1; offset <= 1; offset++) for (Span course : classes(data, day.plusDays(offset), zone)) free = subtract(free, course);
-        return free;
+        return merge(windows);
     }
 
     public static Span availableNow(LifeData data, long now, ZoneId zone) {
-        if (!data.coursesConfirmed) return null;
         LocalDate day = day(data, now, zone);
         LifeData.Sleep sleep = data.sleep(day.toString(), false);
         if (sleep != null && sleep.bedAt > 0 && now >= sleep.bedAt) return null;
@@ -115,7 +77,13 @@ public final class LifeEngine {
         if ((!data.sleepEnabled && !data.planningEnabled && !RoutineEngine.enabled(data.routine)) || data.enabledAt <= 0 || now < data.enabledAt) return NONE;
         Due priority = RoutineEngine.priority(data,now,zone);
         if(priority.kind != Kind.NONE)return priority;
-        if (inClass(data, now, zone)) return NONE;
+        if (data.planningEnabled) {
+            for (LifeData.Plan plan : data.plans) if (plan.reviewedAt == 0 && plan.end <= now)
+                return new Due(Kind.REVIEW, "review:" + plan.id, plan.day, plan.id);
+        }
+        LocalDate previous = date(now, zone).minusDays(1);
+        Due review = RoutineEngine.dayReview(data, previous, now, zone);
+        if (review.kind != Kind.NONE) return review;
         LocalDate date = day(data, now, zone);
         String key = date.toString();
         LifeData.Sleep sleep = data.sleep(key, false);
@@ -123,14 +91,7 @@ public final class LifeEngine {
         boolean bedtime = now >= bedAt(data, date, zone);
         if (!bedtime && data.sleepEnabled && (sleep == null || sleep.wakeAt == 0))
             return new Due(Kind.WAKE, "wake:" + key, key, "");
-        if (data.planningEnabled) {
-            for (LifeData.Plan plan : data.plans) if (plan.reviewedAt == 0 && plan.end <= now)
-                return new Due(Kind.REVIEW, "review:" + plan.id, plan.day, plan.id);
-        }
         if (bedtime) {
-            if ((data.planningEnabled || data.routine.dailyEnabled) && !data.acknowledgedDays.contains(key)
-                    && bedAt(data, date, zone) >= data.enabledAt)
-                return new Due(Kind.DAY_REVIEW, "summary:" + key, key, "");
             if (data.sleepEnabled && (sleep == null || sleep.bedAt == 0)
                     && bedAt(data, date, zone) >= data.enabledAt)
                 return new Due(Kind.BED, "bed:" + key, key, "");
@@ -138,14 +99,7 @@ public final class LifeEngine {
         }
         Due daily=RoutineEngine.daily(data,now,zone);
         if(daily.kind!=Kind.NONE)return daily;
-        if (!data.planningEnabled || !data.coursesConfirmed) return NONE;
-        // A missed evening report remains available the next morning, without
-        // manufacturing zero-work reports for every day the phone was off.
-        String yesterday = date.minusDays(1).toString();
-        if (!data.acknowledgedDays.contains(yesterday)) {
-            for (LifeData.Plan plan : data.plans) if (plan.day.equals(yesterday))
-                return new Due(Kind.DAY_REVIEW, "summary:" + yesterday, yesterday, "");
-        }
+        if (!data.planningEnabled) return NONE;
         for (LifeData.Plan plan : data.plans) if (plan.reviewedAt == 0 && plan.end > now) return NONE;
         Span span = availableNow(data, now, zone);
         if (span != null && span.end - now >= 15 * 60_000L)
@@ -157,6 +111,11 @@ public final class LifeEngine {
         long next = now + (due(data, now, zone).kind == Kind.NONE ? 24 * 60 : 15) * 60_000L;
         LocalDate day = date(now, zone);
         if(RoutineEngine.enabled(data.routine))next=Math.min(next,at(day.plusDays(1),0,zone));
+        if (data.planningEnabled || data.routine.dailyEnabled) {
+            long reminder = RoutineEngine.dayReviewReminderAt(day.minusDays(1), zone);
+            if (reminder <= now) reminder = RoutineEngine.dayReviewReminderAt(day, zone);
+            next = Math.min(next, reminder);
+        }
         for (int i = -1; i <= 2; i++) {
             LocalDate date = day.plusDays(i);
             long wake = at(date, data.wakeMinute, zone), bed = bedAt(data, date, zone);
@@ -180,17 +139,6 @@ public final class LifeEngine {
             else {
                 Span previous = result.remove(result.size() - 1);
                 result.add(new Span(previous.start, Math.max(previous.end, span.end)));
-            }
-        }
-        return result;
-    }
-    private static List<Span> subtract(List<Span> spans, Span cut) {
-        List<Span> result = new ArrayList<>();
-        for (Span span : spans) {
-            if (cut.end <= span.start || cut.start >= span.end) result.add(span);
-            else {
-                if (span.start < cut.start) result.add(new Span(span.start, cut.start));
-                if (cut.end < span.end) result.add(new Span(cut.end, span.end));
             }
         }
         return result;

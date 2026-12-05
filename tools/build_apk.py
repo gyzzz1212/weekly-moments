@@ -6,7 +6,6 @@ The signing identity is created locally once and is never included in deliverabl
 """
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path
 import secrets
@@ -46,14 +45,6 @@ for folder in (classes, generated, dex, testclasses, ROOT / 'dist'):
 
 sources = ROOT / 'app/src/main'
 run(sys.executable, ROOT / 'tools/audit/privacy_audit.py')
-for name, expected in json.loads((ROOT / 'tools/vendor-checksums.json').read_text()).items():
-    actual = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-    if actual != expected['sha256']:
-        raise SystemExit(f'Vendor checksum mismatch: {name}')
-aar = ROOT / 'app/libs/tesseract4android-4.9.0.aar'
-library = build / 'ocr-classes.jar'
-with zipfile.ZipFile(aar) as archive:
-    library.write_bytes(archive.read('classes.jar'))
 ET.register_namespace('android', 'http://schemas.android.com/apk/res/android')
 manifest = ET.parse(sources / 'AndroidManifest.xml')
 version = manifest.getroot().get('{http://schemas.android.com/apk/res/android}versionName')
@@ -66,10 +57,10 @@ run(bt / 'aapt2', 'link', '-o', build / 'resources.apk', '-I', android,
 javafiles = sorted((sources / 'java').rglob('*.java')) + sorted(generated.rglob('*.java'))
 run(javac, '-encoding', 'UTF-8', '-source', '8', '-target', '8',
     '-bootclasspath', os.pathsep.join((str(bt / 'core-lambda-stubs.jar'), str(android))),
-    '-classpath', library, '-d', classes, *javafiles)
+    '-d', classes, *javafiles)
 
 # Meaningful scheduler and classifier tests use real JVM execution, no Android stubs.
-pure = ['AccessPolicy', 'SessionPolicy', 'RoutineData', 'RoutineEngine', 'FocusQuotes', 'PageMatcher', 'LifeData', 'LifeEngine', 'LifeStats', 'TimetableParser', 'CoalescingTask', 'OverlayInteraction', 'CompanionFrames']
+pure = ['AccessPolicy', 'SessionPolicy', 'RoutineData', 'RoutineEngine', 'FocusQuotes', 'PageMatcher', 'LifeData', 'LifeEngine', 'LifeStats', 'CoalescingTask', 'OverlayInteraction', 'CompanionFrames']
 run(javac, '-encoding', 'UTF-8', '-d', testclasses,
     *(sources / f'java/cn/weeklymoments/guard/{name}.java' for name in pure),
     ROOT / 'tests/PolicyTests.java', ROOT / 'tests/LifeTests.java', ROOT / 'tests/RoutineTests.java',
@@ -85,15 +76,11 @@ run(javac, '-encoding', 'UTF-8', '-cp', test_path, '-d', testclasses, ROOT / 'te
 run(java, '-cp', test_path, 'cn.weeklymoments.guard.PersistenceTests')
 run(java, '-cp', test_path, 'cn.weeklymoments.guard.AccountTests')
 run(java, '-cp', bt / 'lib/d8.jar', 'com.android.tools.r8.D8', '--lib', android,
-    '--min-api', '26', '--output', dex, *sorted(classes.rglob('*.class')), library)
+    '--min-api', '26', '--output', dex, *sorted(classes.rglob('*.class')))
 unsigned, aligned = build / 'unsigned.apk', build / 'aligned.apk'
 shutil.copy2(build / 'resources.apk', unsigned)
 with zipfile.ZipFile(unsigned, 'a') as archive:
     archive.write(dex / 'classes.dex', 'classes.dex', compress_type=zipfile.ZIP_STORED)
-    with zipfile.ZipFile(aar) as native:
-        for member in native.namelist():
-            if member.startswith('jni/arm64-v8a/') and member.endswith('.so'):
-                archive.writestr(member.replace('jni/', 'lib/', 1), native.read(member), compress_type=zipfile.ZIP_DEFLATED)
 run(bt / 'zipalign', '-f', '-p', '4', unsigned, aligned)
 
 identity = ROOT / '.signing'

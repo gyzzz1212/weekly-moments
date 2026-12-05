@@ -47,7 +47,14 @@ public final class MainActivity extends Activity {
         if ("moments".equals(getIntent().getStringExtra("section"))) moments(); else home();
     }
 
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if ("moments".equals(intent.getStringExtra("section"))) moments(); else home();
+    }
+
     private void home() {
+        serviceStatus = null;
         ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true); scroll.setBackgroundColor(LifeUi.BG);
         LinearLayout layout=LifeUi.column(this,false);layout.setPadding(dp(22),dp(24),dp(22),dp(32));scroll.addView(layout);setContentView(scroll);
         TextView eyebrow=label("FOCUS  /  自律空间",11,true);eyebrow.setTextColor(GREEN);eyebrow.setLetterSpacing(.12f);add(layout,eyebrow,0);
@@ -63,6 +70,8 @@ public final class MainActivity extends Activity {
         tile(second,"04  专注","朋友圈节制 · 留住注意力",()->startActivity(new Intent(this,MainActivity.class).putExtra("section","moments")));
         add(layout,first,24);add(layout,second,12);
         add(layout,button("周计划与习惯  →",()->openRoutine("week")),18);
+        add(layout,button("昨日复盘  →",()->startActivity(new Intent(this,LifeActivity.class)
+                .putExtra("section","report").putExtra("key",java.time.LocalDate.now().minusDays(1).toString()))),8);
         add(layout,button("功能与音效设置  →",()->openRoutine("settings")),8);
         add(layout,button("账号与数据 · 备份恢复  →",()->startActivity(new Intent(this,DataActivity.class))),8);
         TextView local=label("记录留在本机。按你自己的步调开始。",12,false);local.setTextColor(LifeUi.MUTED);add(layout,local,20);
@@ -212,6 +221,8 @@ public final class MainActivity extends Activity {
     }
 
     private void openWechat() {
+        if (!store.consented() || !serviceEnabled()) { requestService(); return; }
+        if (!MomentsGuardService.connected) { toast("服务尚未连接，请在无障碍设置中重新开启"); return; }
         Intent intent = getPackageManager().getLaunchIntentForPackage(PageMatcher.WECHAT);
         if (intent == null) { toast("未找到微信，请手动打开"); return; }
         try { startActivity(intent); } catch (ActivityNotFoundException ex) { toast("请手动打开微信"); }
@@ -227,8 +238,9 @@ public final class MainActivity extends Activity {
         String version = "未安装或不可读取";
         try { PackageInfo info = getPackageManager().getPackageInfo(PageMatcher.WECHAT, 0); version = info.versionName; }
         catch (Exception ignored) { }
-        final String text = "自律空间 0.5.2\nAndroid API：" + android.os.Build.VERSION.SDK_INT
+        final String text = "自律空间 0.7.2\nAndroid API：" + android.os.Build.VERSION.SDK_INT
                 + "\n微信版本：" + version + "\n服务连接：" + MomentsGuardService.connected
+                + "\n已确认权限说明：" + store.consented()
                 + "\n系统启动标识：" + store.boot() + "\n范围：" + (store.allMoments() ? "全部" : "个人朋友圈")
                 + "\n最近微信窗口类名：" + store.lastPage() + "\n拦截次数：" + store.blockCount()
                 + "\n不含消息内容、联系人或截图。";
@@ -241,7 +253,7 @@ public final class MainActivity extends Activity {
 
     private void showPrivacy() {
         new AlertDialog.Builder(this).setTitle("隐私与使用说明")
-                .setMessage("计划和提醒可离线使用，无广告与统计。只识别应用标识和页面类名，不读聊天、输入、密码或截图。\n\n你填写的计划、作息、课表与阅读记录默认保存在本机，可在账号与数据页导出。邮箱账号登录和主动云备份会联网；只有确认备份时上传记录。课表图片在本机识别，不上传原图。\n\n提醒由你启用，保留电话、时钟、通话、设置与紧急暂停。作息和完成情况由你确认。\n\n计时中的额度会在重启后结束；暂停余额保留到本周期结束。请保持自动日期。\n\n微信更新后请验证拦截。可随时关闭无障碍服务并卸载。")
+                .setMessage("计划和提醒可离线使用。只识别应用标识和页面类名，不读聊天、输入、密码或截图。\n\n计划、作息和阅读记录默认保存在本机，可在账号与数据页导出。邮箱账号登录和主动云备份会联网。\n\n电话、时钟、通话和设置可正常使用，计划提醒可紧急暂停。\n\n计时中的额度会在重启后结束，暂停余额保留到本周期结束。请保持自动日期。\n\n微信更新后请验证拦截。可随时关闭无障碍服务并卸载。")
                 .setPositiveButton("知道了", null).show();
     }
 
