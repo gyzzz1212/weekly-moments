@@ -61,9 +61,20 @@ for base,blink in [('assistant.png','assistant-blink.png'),('chibi.png','chibi-b
 cards=json.loads((assets/'knowledge/cards.json').read_text())['cards']
 assert len(cards)==42 and len({c['title'] for c in cards})==42
 assert all(c['id']==i+1 and c['day']==i//3+1 and len(c['diagram'])==3 and len(c['body'])>=100 and c['question'] for i,c in enumerate(cards))
+curriculum=json.loads((assets/'knowledge/curriculum.json').read_text())
+new_cards=curriculum['cards']
+engine=(root/'app/src/main/java/cn/weeklymoments/guard/RoutineEngine.java').read_text()
+days=int(re.search(r'CURRICULUM_DAYS = (\d+);',engine).group(1))
+assert days==18 and len(new_cards)==days*3
+assert len({c['title'] for c in cards+new_cards})==len(cards)+len(new_cards)
+assert all(c['id']==i+1 and c['day']==i//3+1 and c['slot']==i%3 and len(c['diagram'])==3
+           and len(c['body'])>=80 and c['question'] and c['source'] in curriculum['sources'] for i,c in enumerate(new_cards))
+topics=[c['chapter'] for c in new_cards[::3]]
+assert len(set(topics[:6]))==6 and topics[:6]*3==topics
+assert all(c['chapter']==topics[i//3] for i,c in enumerate(new_cards))
 if len(sys.argv)>1:
     with zipfile.ZipFile(sys.argv[1]) as z:
         assert not any(re.search(r'(^|/)(\.signing|password|.*\.(jks|keystore)|593c205|039b7a44)',n) for n in z.namelist())
         assert not any('tests/' in n or 'json-20240303' in n for n in z.namelist())
         assert not any(n.startswith(('assets/tessdata/', 'lib/')) for n in z.namelist())
-print('PASS: permission allowlist, content/key/screenshot capability exclusions, service metadata-only APIs, networking limited to explicit cloud transport with TLS defaults; no recording/usage-history APIs, private-path/secret asset checks, 42 ordered original cards')
+print('PASS: permission allowlist, metadata-only service, content/key/screenshot capability exclusions, explicit cloud TLS transport, private-path/secret asset checks, and 42 archive + 54 progression cards')

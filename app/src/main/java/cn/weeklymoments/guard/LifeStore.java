@@ -43,6 +43,14 @@ public final class LifeStore {
                 catch(Exception snapshotError){historyWarning="升级前副本创建失败，请先导出备份。";}
             } catch (Exception ex) { error = "本地记录读取失败，已保留原文件。请先备份后反馈，暂不覆盖保存。"; }
         }
+        if (error.isEmpty() && needsCurriculum(data.routine)) {
+            LifeData upgraded = copy();
+            RoutineEngine.startCurriculum(upgraded.routine,LocalDate.now());
+            try { persist(upgraded); }
+            catch (RuntimeException ex) {
+                historyWarning = "新知识卡进度初始化失败。请检查剩余空间后重新打开应用。";
+            }
+        }
     }
     public LifeData data() { return data; }
     public String error() { return error; }
@@ -68,7 +76,28 @@ public final class LifeStore {
         if (!error.isEmpty()) throw new IllegalStateException(error);
         persist(next);
     }
-    public synchronized void restore(LifeData next){BackupCodec.validate(next);persist(next);}
+    private static boolean needsCurriculum(RoutineData routine) {
+        return routine.curriculumStart.isEmpty() && !routine.learningPeriods.isEmpty();
+    }
+    public synchronized void restore(LifeData next){
+        BackupCodec.validate(next);
+        if (needsCurriculum(next.routine)) RoutineEngine.startCurriculum(next.routine,LocalDate.now());
+        persist(next);
+    }
+
+    synchronized void saveDay(String key, List<RoutineData.Item> items, long now) {
+        LifeData next = copy();
+        RoutineData.Day day = next.routine.day(key);
+        if (day == null) {
+            day = new RoutineData.Day();
+            day.key = key;
+            day.createdAt = now;
+            next.routine.days.add(day);
+        }
+        day.items.clear();
+        day.items.addAll(items);
+        replace(next);
+    }
     private void persist(LifeData next){
         FileOutputStream output=null;
         try{

@@ -7,16 +7,27 @@ public final class PageMatcher {
 
     public static boolean isWechatPage(String name) {
         if (isMoments(name)) return true;
-        return name != null && name.startsWith("com.tencent.mm.") && !name.contains("$")
-                && (name.endsWith("UI") || name.endsWith("Activity"));
+        return isActivity(name) && (name.startsWith(WECHAT + ".") || name.startsWith("."));
+    }
+
+    static boolean isActivity(String name) {
+        return name != null && !name.contains("$") && (name.endsWith("UI") || name.endsWith("Activity"));
     }
 
     public static boolean isPersonal(String name) {
-        return isMoments(name) && simpleName(name).startsWith("SnsUserUI");
+        return isMoments(name) && isPersonalClass(simpleName(name));
     }
 
     public static boolean isMoments(String name) {
-        return name != null && (name.startsWith(SNS) || name.startsWith(".plugin.sns.ui."));
+        if (name == null || name.contains("$")) return false;
+        if (name.startsWith(SNS) || name.startsWith(".plugin.sns.ui.")) {
+            return isActivity(name) || isPersonalClass(simpleName(name)) || isTimeline(name);
+        }
+        return name.indexOf('.') < 0 && (isPersonalClass(name) || isTimeline(name));
+    }
+
+    private static boolean isPersonalClass(String name) {
+        return name.startsWith("SnsUserUI");
     }
 
     public static boolean shouldBlock(String pkg, String page, boolean all, boolean personalOrigin) {
@@ -37,14 +48,25 @@ public final class PageMatcher {
         private int window = -1;
         private boolean personalOrigin;
 
+        boolean matches(String name, int windowId) {
+            return page.equals(name) && window == windowId;
+        }
+
         boolean update(String name, int windowId) {
-            if (!isWechatPage(name)) return false;
-            boolean changed = !name.equals(page) || windowId != window;
+            boolean changed = !matches(name,windowId);
             page = name;
             window = windowId;
             if (isPersonal(name)) personalOrigin = true;
             else if (!isMoments(name) || isTimeline(name)) personalOrigin = false;
             return changed;
+        }
+
+        boolean differentWindow(int windowId) {
+            return window >= 0 && windowId >= 0 && windowId != window;
+        }
+
+        void paneDisappeared(String name, int windowId) {
+            if (matches(name,windowId)) clear();
         }
 
         boolean shouldBlock(String pkg, boolean all) {
@@ -55,6 +77,21 @@ public final class PageMatcher {
             page = "";
             window = -1;
             personalOrigin = false;
+        }
+    }
+
+    static final class WindowEvents {
+        private static final long MAX_ENTRY_AGE_MS = 1000;
+        private long latest;
+
+        boolean accept(long eventTime) {
+            if (eventTime <= 0 || eventTime < latest) return false;
+            latest = eventTime;
+            return true;
+        }
+
+        static boolean fresh(long eventTime, long uptime) {
+            return eventTime > 0 && eventTime <= uptime && uptime - eventTime <= MAX_ENTRY_AGE_MS;
         }
     }
 

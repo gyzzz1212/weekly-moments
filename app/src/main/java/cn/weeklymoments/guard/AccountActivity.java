@@ -80,7 +80,7 @@ public final class AccountActivity extends Activity {
             final LifeData snapshot=store.copy();snapshot.imageUri="";
             new AlertDialog.Builder(this).setTitle("备份到当前账号？").setMessage(client.email()+"\n\n"+BackupCodec.summary(snapshot)+"\n\n将上传这份快照，保留最近 7 份。")
                 .setNegativeButton("取消",null).setPositiveButton("备份",(d,w)->run("正在上传备份…",()->{
-                    client.saveBackup(BackupCodec.encode(snapshot,System.currentTimeMillis()).toString(),"0.7.2");
+                    client.saveBackup(BackupCodec.encode(snapshot,System.currentTimeMillis()).toString(),"0.8.0");
                     JSONArray rows=client.backups();ui(()->{renderBackups(rows);status.setText("云端备份已保存，可以在同一账号的另一台设备恢复。");});
                 })).show();
         });

@@ -251,14 +251,30 @@ public final class LifeActivity extends Activity {
     }
     private void report(LocalDate date){
         reportDate=date;
-        screen(date+" · 一天的回顾","完成率来自你逐项确认的比例，建议根据本地记录生成。","report");
+        screen(date+" · 一天的回顾","回看本日待办和短时计划的完成情况。","report");
         button(root,"选择其他日期",false,()->pickDate(date,this::report));
         LifeStats.Day stats=LifeStats.day(data(),date,zone);
         RoutineData.Day daily=data().routine.day(date.toString());
-        if(daily!=null){LinearLayout dailyCard=card();label(dailyCard,"本日待办 "+RoutineEngine.percent(daily.items)+"%",24,true,0);for(RoutineData.Item item:daily.items)label(dailyCard,(item.done?"☑ ":"□ ")+item.name,15,false,8);button(dailyCard,"更新本日完成清单",false,()->startActivity(new Intent(this,RoutineActivity.class).putExtra("section","day").putExtra("key",date.toString()).putExtra("returnToReport",true)));}
+        if (daily != null) {
+            LinearLayout dailyCard = card();
+            RoutineEngine.DailyCompletion completion = RoutineEngine.dailyCompletion(daily.items);
+            label(dailyCard,completion.total==0 ? "本日无待办" : "本日待办 "+completion.percent()+"%",24,true,0);
+            if (completion.total>0) label(dailyCard,"已完成 "+completion.done+" / "+completion.total+" 项"
+                    +" · 含 "+completion.subtasks+" 个子任务",14,false,8);
+            for (RoutineData.Item item : RoutineEngine.prioritized(daily.items)) {
+                label(dailyCard,(item.done?"☑ ":"□ ")+item.name+" · "+item.quadrant.label,15,true,12);
+                for (RoutineData.CheckItem subtask : item.subtasks) {
+                    TextView child = LifeUi.text(this,(subtask.done?"☑ ":"□ ")+subtask.name,14,false);
+                    child.setPaddingRelative(dp(18),0,0,0);
+                    add(dailyCard,child,6);
+                }
+            }
+            button(dailyCard,"更新本日完成清单",false,()->startActivity(new Intent(this,RoutineActivity.class)
+                    .putExtra("section","day").putExtra("key",date.toString()).putExtra("returnToReport",true)));
+        }
         LinearLayout c=card();
         label(c,stats.percent()<0?"暂无完成率":stats.percent()+"%",44,true,0);
-        label(c,"任务完成率 · 按预计分钟数加权",15,false,8);
+        label(c,"短时计划完成率 · 按预计分钟数加权",15,false,8);
         label(c,"共 "+stats.plans+" 段计划；还有 "+stats.pending+" 段未反馈。未反馈暂按0计入完成率，不能据此认定任务没做。",14,false,12);
         label(c,"计划覆盖率："+(stats.coverage()<0?"暂无可用时段":stats.coverage()+"%")+"\n已安排 "+stats.coveredMinutes+" / 可用 "+stats.availableMinutes+" 分钟",15,true,16);
         label(c,"覆盖率只表示课外可用时间中安排过计划的比例，不代表你其余时间没有做事。当天结束确认后保留这份时段统计。",12,false,8);

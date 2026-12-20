@@ -54,17 +54,19 @@ public final class PolicyTests {
         no(PageMatcher.shouldBlock(PageMatcher.WECHAT, null, true, true), "null safe");
         no(PageMatcher.isWechatPage("android.app.Dialog"), "system dialog does not replace activity");
         no(PageMatcher.isWechatPage("com.tencent.mm.ui.widget.MMNeat7extView"), "widget does not replace activity");
+        no(PageMatcher.isWechatPage(sns + "SnsCommentFooter"), "Moments widget is not an activity");
         yes(PageMatcher.isWechatPage("com.tencent.mm.ui.LauncherUI"), "launcher state tracked");
+        yes(PageMatcher.shouldBlock(PageMatcher.WECHAT, "SnsUserUI", false, false), "bare personal page class is recognized");
         PageMatcher.WechatPage visible = new PageMatcher.WechatPage();
+        PageMatcher.WindowEvents events = new PageMatcher.WindowEvents();
         String contact = "com.tencent.mm.plugin.profile.ui.ContactInfoUI";
         for (int i = 0; i < 20; i++) {
             visible.update(contact, i);
             no(visible.shouldBlock(PageMatcher.WECHAT, false), "contact stays usable on return");
             visible.update(i % 2 == 0 ? sns + "SnsUserUI" : ".plugin.sns.ui.SnsUserUIWithPost", 50+i);
-            visible.update("android.widget.FrameLayout", 100+i);
-            yes(visible.shouldBlock(PageMatcher.WECHAT, false), "personal feed remains blocked across rapid reentry and widget events");
+            no(visible.differentWindow(50+i), "metadata from the same window retains its identity");
+            yes(visible.shouldBlock(PageMatcher.WECHAT, false), "personal feed remains blocked across rapid reentry");
             no(visible.shouldBlock("com.android.systemui", false), "no cover over System UI");
-            yes(visible.shouldBlock(PageMatcher.WECHAT, false), "still blocked when a transient system window closes");
         }
         visible.update(sns + "SnsGalleryUI", 2);
         yes(visible.shouldBlock(PageMatcher.WECHAT, false), "nested gallery inherits personal restriction");
@@ -73,6 +75,18 @@ public final class PolicyTests {
         yes(visible.shouldBlock(PageMatcher.WECHAT, true), "timeline still covered in all mode");
         visible.clear();
         no(visible.shouldBlock(PageMatcher.WECHAT, true), "exiting to a different app resets WeChat page");
+        yes(events.accept(ELAPSED+20), "newer navigation event accepted");
+        no(events.accept(ELAPSED+19), "delayed entry cannot overwrite newer navigation");
+        no(events.accept(0), "event must carry a timestamp");
+        yes(events.accept(ELAPSED+20), "events dispatched in the same millisecond retain delivery order");
+        no(PageMatcher.WindowEvents.fresh(ELAPSED,ELAPSED+1001), "queued entry is ineligible after a long delay");
+        yes(PageMatcher.WindowEvents.fresh(ELAPSED,ELAPSED+1000), "entry at freshness boundary remains eligible");
+        visible.update("SnsUserUI", 5);
+        yes(visible.shouldBlock(PageMatcher.WECHAT, false), "a fresh entry after delay restores protection");
+        visible.paneDisappeared("SnsUserUI", 6);
+        yes(visible.shouldBlock(PageMatcher.WECHAT, false), "unrelated pane exit leaves current cover active");
+        visible.paneDisappeared("SnsUserUI", 5);
+        no(visible.shouldBlock(PageMatcher.WECHAT, false), "departure from tracked pane removes eligibility");
         java.util.Random random = new java.util.Random(20261026);
         java.util.Set<Integer> seen = new java.util.HashSet<>();
         int previous = -1;

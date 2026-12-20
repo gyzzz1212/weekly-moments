@@ -1,4 +1,14 @@
-# 自律空间 · 0.7.2
+# 自律空间 · 0.8.0
+
+## 0.8.0 更新
+
+- 朋友圈提醒按当前微信窗口判定。识别好友主页的简写类名，同一批切页事件合并处理，迟到的入页事件和已关闭的页面不会触发新弹窗。
+- AI 知识卡增加 54 张进阶卡。模型与训练、上下文与生成、任务表达与输出、知识检索与证据、工具调用与工作流、评估与可靠性这六个主题轮换三轮，依次建立框架、设计方案和实战验收。每天三张，结课后可按日期回看。
+- 升级后从新课程起点开始。若升级当天已经勾过旧卡，次日开始新课程。原有已读状态按日期保留，旧卡可主动回看。
+- 今日计划的待办可添加、删除和勾选子任务。四象限优先级按重要且紧急、重要不紧急、紧急不重要、不紧急也不重要排列，旧待办默认为未分类。
+- 日复盘中的待办完成率为已勾选项数除以总项数。主任务与每个子任务各计一项；短时计划保留预计分钟数加权。
+
+沿用原包名和签名，可覆盖安装 0.7.2 并保留本机记录。构建检查覆盖迟到及乱序窗口事件、课程进度、按日复盘和旧备份兼容。微信事件与遮挡效果仍待 Mate 60 Pro 真机验证。
 
 ## 0.7.2 更新
 
@@ -49,7 +59,7 @@ JDK17、Android SDK34与Build Tools35；亦支持Android Studio / Gradle8.9 / AG
 
 ```sh
 python3 tools/build_apk.py --jdk /path/to/jdk/Contents/Home --sdk /path/to/sdk
-python3 tools/audit/privacy_audit.py dist/WeeklyMoments-0.7.2.apk
+python3 tools/audit/privacy_audit.py dist/WeeklyMoments-0.8.0.apk
 ```
 
 脚本全量重建类文件，执行规则及编解码检查，用本机签名生成 APK 并验证签名与 ZIP 对齐。`.signing/`为本地更新身份，不进入分发包。`tests/lib/json-20240303.jar`仅供JVM测试，不进APK。
@@ -72,7 +82,7 @@ python3 tools/audit/privacy_audit.py dist/WeeklyMoments-0.7.2.apk
 - 小对话框改为透明站姿倚靠助手，配套眨眼、鼓励、挥手与思考；进页短暂挥手，轻点可再挥手。首页及应用图标使用深蓝冰蓝的光环标志。原有原版及坐姿素材保留。
 - 数据页解释当前没有本软件账号或自动云同步，提供手机账号设置入口、系统文件保存与华为云盘手动上传说明。不收集云盘密码，未增加联网权限。
 
-预览：[design/preview/index.html](design/preview/index.html)，为示例数据设计演示，非华为实机截图。当前版本的安装包由构建脚本生成于 dist/WeeklyMoments-0.7.2.apk。
+界面预览为旧版示例数据演示。当前版本的安装包由构建脚本生成于 dist/WeeklyMoments-0.8.0.apk。[查看界面预览](design/preview/index.html)
 
 
 ## 0.7.0 当前状态

@@ -11,7 +11,7 @@ public final class PersistenceTests {
         checked++;
         if(a==null||b==null){if(a!=b)throw new AssertionError(path);return;}
         if(a instanceof List){List<?> x=(List<?>)a,y=(List<?>)b;if(x.size()!=y.size())throw new AssertionError(path);for(int i=0;i<x.size();i++)same(x.get(i),y.get(i),path+"["+i+"]");}
-        else if(a instanceof Map||a instanceof Set||a instanceof String||a instanceof Number||a instanceof Boolean){if(!a.equals(b))throw new AssertionError(path+": "+a+" != "+b);}
+        else if(a instanceof Map||a instanceof Set||a instanceof String||a instanceof Number||a instanceof Boolean||a instanceof Enum){if(!a.equals(b))throw new AssertionError(path+": "+a+" != "+b);}
         else for(Field field:a.getClass().getFields())if(!java.lang.reflect.Modifier.isStatic(field.getModifiers()))same(field.get(a),field.get(b),path+"."+field.getName());
     }
     public static void main(String[]args)throws Exception{
@@ -27,7 +27,11 @@ public final class PersistenceTests {
         RoutineData.Week week=new RoutineData.Week();week.key="2026-10-25";week.createdAt=d.enabledAt;week.reviewedAt=d.enabledAt+700;week.reflection="每天少排一件事";
         RoutineData.Item item=new RoutineData.Item();item.name="完成AI小实验";item.done=true;week.items.add(item);
         RoutineData.Habit habit=new RoutineData.Habit();habit.name="游戏";habit.rule="每天不超过40分钟";habit.type=1;habit.goal=40;habit.allowedDays=16;habit.actual.put("2026-10-26",35);week.habits.add(habit);d.routine.weeks.add(week);
-        RoutineData.Day day=new RoutineData.Day();day.key="2026-10-26";day.createdAt=d.enabledAt;day.items.add(item);d.routine.days.add(day);
+        RoutineData.Day day=new RoutineData.Day();day.key="2026-10-26";day.createdAt=d.enabledAt;d.routine.days.add(day);
+        RoutineData.Item dailyItem=new RoutineData.Item();dailyItem.name="阅读讲义";
+        dailyItem.quadrant=RoutineData.Quadrant.IMPORTANT_NOT_URGENT;day.items.add(dailyItem);
+        RoutineData.CheckItem subtask=new RoutineData.CheckItem();subtask.name="核对第 3 页例题";subtask.done=true;dailyItem.subtasks.add(subtask);
+        d.routine.curriculumStart="2026-10-26";
         RoutineData.LearningPeriod period=new RoutineData.LearningPeriod();period.start="2026-10-25";period.end="2026-10-27";d.routine.learningPeriods.add(period);d.routine.readCards.add("2026-10-25:0");
         String json=LifeStore.encode(d).toString();LifeData restored=LifeStore.decode(new JSONObject(new String(json.getBytes(StandardCharsets.UTF_8),StandardCharsets.UTF_8)));
         same(d,restored,"full record graph");same(new LifeData(),LifeStore.decode(LifeStore.encode(new LifeData())),"empty record graph");
@@ -43,6 +47,16 @@ public final class PersistenceTests {
         for(String invalid:invalidBackups){boolean failed=false;try{BackupCodec.decode(invalid);}catch(Exception expected){failed=true;}if(!failed)throw new AssertionError("invalid backup accepted");}
         JSONObject noRoutine=LifeStore.encode(new LifeData());noRoutine.remove("routine");
         same(new LifeData(),BackupCodec.decode(noRoutine.toString()),"pre-routine upgrade");
+        JSONObject legacyDaily=LifeStore.encode(d);
+        JSONObject legacyRoutine=legacyDaily.getJSONObject("routine");legacyRoutine.remove("curriculumStart");
+        JSONObject legacyItem=legacyRoutine.getJSONArray("days").getJSONObject(0).getJSONArray("items").getJSONObject(0);
+        legacyItem.remove("subtasks");legacyItem.remove("quadrant");legacyItem.put("done",true);
+        RoutineData legacy=BackupCodec.decode(legacyDaily.toString()).routine;
+        RoutineData.Item migrated=legacy.days.get(0).items.get(0);
+        same(RoutineData.Quadrant.UNASSIGNED,migrated.quadrant,"old task remains unclassified");
+        same(java.util.Collections.emptyList(),migrated.subtasks,"old task initially has no subtasks");
+        same(true,migrated.done,"old completion remains checked");
+        same("",legacy.curriculumStart,"older backup can be assigned a migration date");
         System.out.println("PASS: portable/legacy backups and incomplete, foreign, future or invalid backup rejection");
         System.out.println("PASS: "+checked+" field/collection persistence comparisons, UTF-8 and independent-copy/schema checks");
     }

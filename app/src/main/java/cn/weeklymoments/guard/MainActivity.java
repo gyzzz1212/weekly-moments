@@ -238,7 +238,7 @@ public final class MainActivity extends Activity {
         String version = "未安装或不可读取";
         try { PackageInfo info = getPackageManager().getPackageInfo(PageMatcher.WECHAT, 0); version = info.versionName; }
         catch (Exception ignored) { }
-        final String text = "自律空间 0.7.2\nAndroid API：" + android.os.Build.VERSION.SDK_INT
+        final String text = "自律空间 0.8.0\nAndroid API：" + android.os.Build.VERSION.SDK_INT
                 + "\n微信版本：" + version + "\n服务连接：" + MomentsGuardService.connected
                 + "\n已确认权限说明：" + store.consented()
                 + "\n系统启动标识：" + store.boot() + "\n范围：" + (store.allMoments() ? "全部" : "个人朋友圈")

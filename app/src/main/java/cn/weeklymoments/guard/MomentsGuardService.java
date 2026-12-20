@@ -22,6 +22,7 @@ public final class MomentsGuardService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PolicyStore store;
     private final PageMatcher.WechatPage wechatPage = new PageMatcher.WechatPage();
+    private final PageMatcher.WindowEvents windowEvents = new PageMatcher.WindowEvents();
     private String foregroundPackage = "", foregroundClass = "";
     private FocusReminderView overlay;
     private LifePromptView lifeOverlay;
@@ -40,12 +41,21 @@ public final class MomentsGuardService extends AccessibilityService {
     private String keyboardPackage="";
     private long keyboardChecked=-3000;
     private long lastFallbackBack;
-    private int fallbackAttempts;
+    private boolean triedFallback, enforcementQueued;
+
+    private void enforceAfterWindowEvents() {
+        if (enforcementQueued) return;
+        enforcementQueued = true;
+        handler.post(() -> {
+            enforcementQueued = false;
+            enforce();
+        });
+    }
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             LifeScheduler.tick(MomentsGuardService.this);
-            enforce();
+            if (!enforcementQueued) enforce();
             handler.postDelayed(this, PageMatcher.WECHAT.equals(foregroundPackage) ? 400 : 1500);
         }
     };
@@ -69,10 +79,10 @@ public final class MomentsGuardService extends AccessibilityService {
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         // Only package/activity metadata. Never access event text, source, node trees or keys.
-        if(store==null || event==null || event.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
+        if(!active || event==null || event.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
         String pkg=event.getPackageName()==null?"":event.getPackageName().toString();
         String name=event.getClassName()==null?"":event.getClassName().toString();
-        if(pkg.isEmpty())return;
+        if(pkg.isEmpty() || (pkg.equals(getPackageName()) && !name.endsWith("Activity")))return;
         long elapsed=SystemClock.elapsedRealtime();
         if(elapsed-keyboardChecked>=2000){
             keyboardChecked=elapsed;
@@ -81,20 +91,48 @@ public final class MomentsGuardService extends AccessibilityService {
             keyboardPackage=ime==null?"":ime.getPackageName();
         }
         if(pkg.equals(keyboardPackage))return; // Ignore keyboard metadata; never inspect its content.
-        if(pkg.equals(getPackageName()) && !name.endsWith("Activity"))return; // Our overlay is not a foreground-app change.
-        if(PageMatcher.WECHAT.equals(pkg)) {
-            if (PageMatcher.isWechatPage(name)) {
-                if (wechatPage.update(name, event.getWindowId()) || !pkg.equals(foregroundPackage)) fallbackAttempts = 0;
+        int changes = event.getContentChangeTypes(), window = event.getWindowId();
+        boolean wechat = PageMatcher.WECHAT.equals(pkg);
+        // A pane in a background app is not a switch to that app.
+        if (!pkg.equals(foregroundPackage) && changes != 0 && !event.isFullScreen()) return;
+        long eventTime = event.getEventTime();
+        if (!windowEvents.accept(eventTime)) return;
+        if ((changes & AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_DISAPPEARED) != 0) {
+            if (wechat && pkg.equals(foregroundPackage)) {
+                wechatPage.paneDisappeared(name, window);
+                if (!blocked()) hideOverlay();
+                enforceAfterWindowEvents();
+            }
+            return;
+        }
+        boolean recognizedPage = wechat && PageMatcher.isWechatPage(name);
+        boolean unrecognizedWindow = wechat && wechatPage.differentWindow(window)
+                && (event.isFullScreen() || PageMatcher.isActivity(name));
+        if (!PageMatcher.WindowEvents.fresh(eventTime,SystemClock.uptimeMillis())) {
+            // An old transition can invalidate a cover but cannot open another one.
+            if (!pkg.equals(foregroundPackage) || unrecognizedWindow
+                    || (recognizedPage && !wechatPage.matches(name,window))) clearForeground();
+            return;
+        }
+        if (wechat) {
+            if (recognizedPage) {
+                if (wechatPage.update(name,window)) triedFallback = false;
                 store.recordPage(name);
                 foregroundClass = name;
-            } else if (!pkg.equals(foregroundPackage)) foregroundClass = "";
+                if (!PageMatcher.isMoments(name)) interaction.confirmNavigation();
+            } else if (!pkg.equals(foregroundPackage) || unrecognizedWindow) {
+                wechatPage.clear();
+                foregroundClass = name;
+            }
         } else {
             interaction.confirmNavigation();
-            if (!exempt(pkg)) wechatPage.clear();
+            wechatPage.clear();
             foregroundClass = name;
         }
         foregroundPackage = pkg;
-        enforce();
+        if (!blocked()) hideOverlay();
+        if (exempt(pkg)) hideLifeOverlay();
+        enforceAfterWindowEvents();
     }
 
     static void readingScreenChanged() {
@@ -132,14 +170,17 @@ public final class MomentsGuardService extends AccessibilityService {
         interaction.open(()->startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP)));
     }
     private void enforce() {
-        if(!active)return;
+        if(!active || enforcementQueued)return;
         interaction.checkLaunchTimeout();
         PowerManager power = (PowerManager)getSystemService(POWER_SERVICE);
         KeyguardManager keyguard = (KeyguardManager)getSystemService(KEYGUARD_SERVICE);
-        if (power == null || keyguard == null || !power.isInteractive() || keyguard.isKeyguardLocked()) { hideOverlay(); hideLifeOverlay(); return; }
+        if (power == null || keyguard == null || !power.isInteractive() || keyguard.isKeyguardLocked()) {
+            clearForeground();
+            return;
+        }
         if (foregroundPackage.isEmpty() || exempt(foregroundPackage) || sensitiveOrCall()
                 || RoutineActivity.isReadingCards()) { hideOverlay(); hideLifeOverlay(); return; }
-        if (blocked()) {
+        if (blocked() && !triedFallback) {
             if (showOverlay()) { hideLifeOverlay(); return; }
             fallbackFromMoments();
         } else hideOverlay();
@@ -163,9 +204,10 @@ public final class MomentsGuardService extends AccessibilityService {
     private void fallbackFromMoments() {
         // Automatic navigation is only a fallback when the OS refuses our cover.
         // A displayed reminder stays until the user chooses to leave.
+        triedFallback = true;
         long now = SystemClock.elapsedRealtime();
-        if (fallbackAttempts < 3 && now - lastFallbackBack > 1200) {
-            lastFallbackBack = now; fallbackAttempts++;
+        if (now - lastFallbackBack > 1200) {
+            lastFallbackBack = now;
             if (performGlobalAction(GLOBAL_ACTION_BACK)) {
                 store.recordBlock();
                 Toast.makeText(this, "提醒页暂时无法显示，已返回上一页", Toast.LENGTH_SHORT).show();
@@ -272,7 +314,15 @@ public final class MomentsGuardService extends AccessibilityService {
         overlay = null;
     }
 
-    @Override public void onInterrupt() { hideOverlay(); hideLifeOverlay(); }
+    private void clearForeground() {
+        foregroundPackage = "";
+        foregroundClass = "";
+        wechatPage.clear();
+        hideOverlay();
+        hideLifeOverlay();
+    }
+
+    @Override public void onInterrupt() { clearForeground(); }
     @Override public void onDestroy() {
         if (running == this) { running = null; connected = false; }
         active=false;if(interaction!=null)interaction.close();
